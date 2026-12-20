@@ -13,6 +13,8 @@ LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads
 - **Large-database query RAM and complex short-read speed (persists from 0.2.0):** While index builds remain fast and compact (8,522 genomes: 871.1 s, 5.38 GiB build RSS), querying mmaps the full index, using **45.8–47.1 GiB** RSS on the 8,522-genome database in v0.3.0 (46.4–49.4 GiB in v0.2.0; vs. Sylph 1.51–2.75 GiB) and running **18.0× to 89.5× slower** than Sylph on complex short-read communities (Zymo D6331 Illumina: 929.0 s vs. 51.6 s; CAMI II Strain Madness s0: 1,240.8 s vs. 13.9 s).
 - *(Fixed in 0.3.0: the low-ANI eukaryotic false call `Rhizophagus irregularis` on `lso_s_epidermidis` is resolved — 0 calls with ANI < 0.90 across all 8 LSO isolates.)*
 
+- **Reverse-complement asymmetry (full reference FASTA):** Single-end read reverse complement (*SRR172902*, 6.56M reads; 0 of 24 species differ across all 4 TSVs) and paired-end mate swap are byte-identical. Under full reference-FASTA reverse complement (*Zymo D6300*, 8.79M PE, 30 genomes + 9,866 AMR CDS), 0 of 9 species differ (max abundance diff 7.5e-5, max ANI diff 1e-5), while 2 of 140 AMR calls differ (140 vs. 138).
+
 ## Highlights
 
 - **Zero dataset-specific tuning:** Only I/O paths, thread count, and optional output flags are exposed; unknown threshold flags exit with code 2. The declared FDR level is 0.01 (0 false species on synthetic/hostile/structureless nulls; see Known issues for 3/8 LSO sister-species calls).

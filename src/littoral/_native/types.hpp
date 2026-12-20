@@ -17,7 +17,7 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.2.0";
+static constexpr const char* VERSION_STR = "0.3.0";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };
@@ -72,6 +72,10 @@ static constexpr uint32_t MAX_GENOME_BINS = 4096;
 static constexpr uint64_t TARGET_BIN_BP = 1000;
 static constexpr uint32_t TARGET_SKETCH_SIZE = 4096;
 static constexpr uint32_t MAX_SKETCH_SIZE = 8192;
+// Adaptive dyadic low-depth containment sketch cap (4x TARGET_SKETCH_SIZE, ~1/183 bp on 3 Mb)
+// and per-genome deduplicated event budget before halving back down to TARGET_SKETCH_SIZE.
+static constexpr uint32_t TARGET_DYAD_SKETCH_SIZE = TARGET_SKETCH_SIZE * 4U;
+static constexpr size_t DYAD_SKETCH_BUDGET = 65536ULL;
 
 static constexpr uint32_t MIN_AMR_BINS = 8;
 static constexpr uint32_t MAX_AMR_BINS = 256;
@@ -184,6 +188,14 @@ inline void prefetch_r(const void* p) noexcept {
 #endif
 }
 
+inline void prefetch_w(const void* p) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(p, 1, 1);
+#else
+    (void)p;
+#endif
+}
+
 // Fast 64-byte cache-line-blocked Bloom filter (8 independent bits, 1 per uint64_t word).
 struct BloomView {
     const uint64_t* words = nullptr;
@@ -216,6 +228,10 @@ public:
         n_blocks_ = n_blocks_pow2;
         block_mask_ = n_blocks_ - 1ULL;
         data_.assign(static_cast<size_t>(n_blocks_ << 3), 0ULL);
+    }
+
+    inline void prefetch_write(uint64_t h) const noexcept {
+        prefetch_w(data_.data() + ((h & block_mask_) << 3));
     }
 
     inline void insert_atomic(uint64_t h) noexcept {
@@ -279,49 +295,49 @@ struct DqEntry {
     uint32_t pos;
 };
 
+inline constexpr uint8_t SYN_BASE_LUT[256] = {
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
+    4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+    4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+};
+
 template <typename Fn>
 inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) noexcept {
     static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
+    static_assert(K_SHIFT - S_SHIFT == 2 * (K_MER - S_MER), "srev sits in top 2*S_MER bits of krev");
+    constexpr int SREV_RSHIFT = 2 * (K_MER - S_MER);
     if (len < static_cast<size_t>(K_MER)) return;
-    static constexpr uint8_t BASE_LUT[256] = {
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
-        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
-    };
     const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
     uint64_t kfwd = 0, krev = 0;
-    uint64_t sfwd = 0, srev = 0;
     size_t run = 0;
-    // 9-element register shift window: w0 = oldest, w4 = center, w8 = newest.
-    // w4 is the strict unique minimum iff w4 < min(w0..w3, w5..w8).
     uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
 
     for (size_t i = 0; i < len; ++i) {
-        uint8_t b = BASE_LUT[p[i]];
+        uint8_t b = SYN_BASE_LUT[p[i]];
         if (b >= 4) [[unlikely]] {
-            kfwd = krev = sfwd = srev = 0;
+            kfwd = krev = 0;
             run = 0;
             continue;
         }
         uint64_t bu = b;
         uint64_t bc = b ^ 3ULL;
-        kfwd = ((kfwd << 2) | bu) & K_MASK;
+        kfwd = (kfwd << 2) | bu;
         krev = (krev >> 2) | (bc << K_SHIFT);
-        sfwd = ((sfwd << 2) | bu) & S_MASK;
-        srev = (srev >> 2) | (bc << S_SHIFT);
         ++run;
 
-        if (run >= static_cast<size_t>(S_MER)) {
+        if (run >= static_cast<size_t>(S_MER)) [[likely]] {
+            uint64_t sfwd = kfwd & S_MASK;
+            uint64_t srev = krev >> SREV_RSHIFT;
             uint64_t scan = (sfwd < srev) ? sfwd : srev;
             uint64_t sh = lit::splitmix64(scan);
             w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
 
-            if (run >= static_cast<size_t>(K_MER)) {
+            if (run >= static_cast<size_t>(K_MER)) [[likely]] {
                 uint64_t m01 = (w0 < w1) ? w0 : w1;
                 uint64_t m23 = (w2 < w3) ? w2 : w3;
                 uint64_t m56 = (w5 < w6) ? w5 : w6;
@@ -331,13 +347,88 @@ inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) noexcept
                 uint64_t mOther = (mL < mR) ? mL : mR;
                 if (w4 < mOther) [[unlikely]] {
                     uint32_t kpos = static_cast<uint32_t>(i - static_cast<size_t>(K_MER - 1));
-                    bool is_rev = (krev < kfwd);
-                    uint64_t kcan = is_rev ? krev : kfwd;
+                    uint64_t kf = kfwd & K_MASK;
+                    bool is_rev = (krev < kf);
+                    uint64_t kcan = is_rev ? krev : kf;
                     cb(kpos, is_rev, lit::splitmix64(kcan));
                 }
             }
         }
     }
+}
+
+// Fused single-pass low-complexity check (exact match to lit::is_low_complexity_seq)
+// plus canonical open-syncmer extraction. Returns true iff the sequence is low-complexity
+// (in which case out is cleared).
+inline bool analyze_and_extract_syncmers(const char* seq, size_t len, std::vector<Syncmer>& out) {
+    static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
+    constexpr int SREV_RSHIFT = 2 * (K_MER - S_MER);
+    out.clear();
+    if (len < 16) return true;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
+    size_t valid = 0, run = 0, n3 = 0;
+    uint32_t cnt1[4] = {0, 0, 0, 0};
+    uint32_t cnt3[64] = {0};
+    uint64_t kfwd = 0, krev = 0;
+    uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
+    if (len >= static_cast<size_t>(K_MER)) {
+        size_t est = len / 7U + 8U;
+        if (out.capacity() < est) out.reserve(est);
+    }
+
+    for (size_t i = 0; i < len; ++i) {
+        uint8_t b = SYN_BASE_LUT[p[i]];
+        if (b >= 4) [[unlikely]] {
+            kfwd = krev = 0;
+            run = 0;
+            continue;
+        }
+        ++valid;
+        ++cnt1[b];
+        uint64_t bu = b;
+        uint64_t bc = b ^ 3ULL;
+        kfwd = (kfwd << 2) | bu;
+        krev = (krev >> 2) | (bc << K_SHIFT);
+        ++run;
+        if (run >= 3U) [[likely]] {
+            ++cnt3[kfwd & 63U];
+            ++n3;
+            if (run >= static_cast<size_t>(S_MER)) [[likely]] {
+                uint64_t sfwd = kfwd & S_MASK;
+                uint64_t srev = krev >> SREV_RSHIFT;
+                uint64_t scan = (sfwd < srev) ? sfwd : srev;
+                uint64_t sh = lit::splitmix64(scan);
+                w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
+                if (run >= static_cast<size_t>(K_MER)) [[likely]] {
+                    uint64_t m01 = (w0 < w1) ? w0 : w1;
+                    uint64_t m23 = (w2 < w3) ? w2 : w3;
+                    uint64_t m56 = (w5 < w6) ? w5 : w6;
+                    uint64_t m78 = (w7 < w8) ? w7 : w8;
+                    uint64_t mL = (m01 < m23) ? m01 : m23;
+                    uint64_t mR = (m56 < m78) ? m56 : m78;
+                    uint64_t mOther = (mL < mR) ? mL : mR;
+                    if (w4 < mOther) [[unlikely]] {
+                        uint32_t kpos = static_cast<uint32_t>(i - static_cast<size_t>(K_MER - 1));
+                        uint64_t kf = kfwd & K_MASK;
+                        bool is_rev = (krev < kf);
+                        uint64_t kcan = is_rev ? krev : kf;
+                        out.push_back({lit::splitmix64(kcan), kpos, static_cast<uint8_t>(is_rev ? 1 : 0)});
+                    }
+                }
+            }
+        }
+    }
+    if (valid * 2 < len || n3 < 10) { out.clear(); return true; }
+    uint32_t max1 = std::max({cnt1[0], cnt1[1], cnt1[2], cnt1[3]});
+    if (static_cast<double>(max1) / static_cast<double>(valid) > 0.85) { out.clear(); return true; }
+    uint64_t pairs = 0;
+    for (int i = 0; i < 64; ++i) {
+        uint64_t c = cnt3[i];
+        pairs += c * (c > 0 ? c - 1ULL : 0ULL);
+    }
+    double simpson_u = static_cast<double>(pairs) / (static_cast<double>(n3) * static_cast<double>(n3 - 1));
+    if (simpson_u > 0.14) { out.clear(); return true; }
+    return false;
 }
 
 // Extract open syncmers from the reversed-without-complement sequence (no allocation!).
@@ -629,14 +720,40 @@ struct RadixTableView {
         prefetch_r(prefix + pre);
     }
 
+    inline uint32_t interp_pos(uint32_t lo, uint32_t hi, uint32_t suf) const noexcept {
+        uint32_t n = hi - lo;
+        return (n <= 16U) ? lo : (lo + static_cast<uint32_t>((static_cast<uint64_t>(suf) * static_cast<uint64_t>(n)) >> 32));
+    }
+
     inline uint32_t find_in_bucket(uint32_t lo, uint32_t hi, uint32_t suf) const noexcept {
         if (lo == hi) return UINT32_MAX;
-        if (hi - lo <= 16U) {
+        uint32_t n = hi - lo;
+        if (n <= 16U) {
             for (uint32_t i = lo; i < hi; ++i) {
                 uint32_t cur = key_suf[i];
                 if (cur >= suf) return (cur == suf) ? i : UINT32_MAX;
             }
             return UINT32_MAX;
+        }
+        // Suffixes come from uniform splitmix64 bits: probe the interpolated rank first,
+        // scan a tight local window, and fall back to exact branchless lower_bound on skew.
+        uint32_t est = lo + static_cast<uint32_t>((static_cast<uint64_t>(suf) * static_cast<uint64_t>(n)) >> 32);
+        uint32_t cur = key_suf[est];
+        if (cur == suf) return est;
+        if (cur < suf) {
+            uint32_t lim = std::min(hi, est + 17U);
+            for (uint32_t i = est + 1U; i < lim; ++i) {
+                uint32_t v = key_suf[i];
+                if (v >= suf) return (v == suf) ? i : UINT32_MAX;
+            }
+            lo = lim;
+        } else {
+            uint32_t lim = (est > lo + 16U) ? (est - 16U) : lo;
+            for (uint32_t i = est; i-- > lim;) {
+                uint32_t v = key_suf[i];
+                if (v <= suf) return (v == suf) ? i : UINT32_MAX;
+            }
+            hi = lim;
         }
         uint32_t end = hi;
         while (lo < hi) {

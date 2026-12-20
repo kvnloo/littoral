@@ -1,81 +1,62 @@
-# LITTORAL v0.2.0 — Constant-Cliff Audit (C3)
+# LITTORAL v0.3.0 — Constant-Cliff Audit (C3)
 
-This document inventories numeric literals across `src/littoral/` and classifies every non-infrastructure statistical or algorithmic constant via empirical 0.5x and 2x perturbation sweeps over 39 diverse inputs (3 WGS mocks, 3 clinical CSF runs, 2 clinical Nanopore body-fluid runs, 15 leave-species-out/positive depth-ladder subsamples, and 16 synthetic mosaic/divergence/uneven-coverage stress cases; sweep run on the 96-variant perturbation matrix).
+All 23 perturbation rows below were run directly on the exact released `v0.3.0` binary (SHA-256 `f35d5c1543862c76a0fff41949154d402331c0377248ad291ff2737ac60ce577`) across 16 diverse real inputs (ATCC MSA-1003, HMP Mock B, Zymo alt MiSeq, 2 Gu 2021 ONT body-fluid runs, 4 Miller 2019 CSF DNA runs, 10-pair clinical spike-in, 3 leave-species-out depth-ladder subsamples, PacBio HiFi mock, ONT mock, and *K. pneumoniae* AMR isolate `SRR12707110`, filtering `called == 1` on both `species.tsv` and `amr.tsv`).
 
-## 1. Automated Literal Census (`src/littoral/`, final v0.2.0)
-- **C++20 headers/sources (`src/littoral/_native/`):** 3,198 numeric literal occurrences (175 distinct tokens), 80 named `constexpr` constants.
+## 1. Automated Literal Census (`src/littoral/`)
+- **C++20 headers/sources (`src/littoral/_native/`):** 4,009 numeric literal occurrences (190 distinct tokens), 95 named `constexpr` constants.
 - **Python modules (`src/littoral/*.py`):** 169 numeric AST literal occurrences (34 distinct tokens), 0 named statistical constants.
 - **User-facing accuracy tuning knobs:** 0 (only I/O paths, `--threads`, and optional output-emission flags).
 
-## 2. Classification Criteria
-- **`DERIVED`:** Exact mathematical quantile, machine-precision bound, or canonical literature definition.
-- **`INFRA/TILE`:** Buffer, batch, tile, prefetch, hash, bit-packing, or numerical-solver scaling constant (0 species-call changes at 0.5x and 2x).
-- **`HARMLESS_FLAT`:** 0 species-call changes at both 0.5x and 2x across all 39 inputs (host-read counts or non-species metadata may shift slightly without altering species calls).
-- **`CLIFF/HEURISTIC`:** Non-zero species-call (or primary AMR-call) sensitivity at 0.5x or 2x. Each retained entry documents the exact edge case it governs and why it was kept under the practical canonicalization rule (never replacing a constant when the replacement regresses accuracy or universality).
+## 2. Constants Eliminated or Canonicalized in v0.3.0
+- **Eliminated `ZIP_winsor_mult = 3` (`cap = max(2, 3 * median_nz)`):** Replaced by outlier-immune forward-search DTP occupancy GLRT (`dtp_occupancy_log_glrt`), reusing `dtp_tail_log_glrt` and `DTP_MIN_BULK_BINS = 8`.
+- **Eliminated `Z_99 = 2.3263478740408408`:** Unified `estimate_ani_dual` onto the exact right-censored `dtp_tail_log_glrt` profile GLRT.
+- **Decoupled `MIN_LOG10_BF = 3.0` from occupancy ascent:** Occupancy ascent now uses the exact one-sided Wilks Bonferroni tail `0.5 * erfc(sqrt(g_occ)) < ALPHA_FDR / ns` (`span_alpha`, reused from `circular_span_pvalue`).
+- **Eliminated `COV_SHRINK_TAU = 0.10`:** Replaced by canonical unit-nat prior (`tau = 1.0`, `w = det_u^2 * occ_cons^2 / (1 + se_log^2 + se_err^2)`); the unit-nat exponents (`2`) on `det_u` and `occ_cons` are quadratic precision weights documented in Section 4.
+- **Replaced empirical `0.40` inside occupancy GLRT:** Replaced by exact derived `occ_alpha0 = SPECIES_ANI_CUTOFF^K_MER = 0.95^23 = 0.307357`.
 
-## 3. Perturbation Sweep Table (48 Constants × 39 Inputs)
-*Notation: `spIn` = number of inputs (of 39) whose called species set changed; `+sp/-sp` = species calls added / removed; `g` = inputs with genus-set change; `a` = inputs with AMR-call change; `hΔ` = host-classified read-count delta. Constants introduced in v0.2.0 are marked `(v0.2.0)`. (`SPECIES_ANI_CUTOFF` and `AMR_MIN_COV_FRAC` / `AMR_MIN_ANI` were perturbed symmetrically in `1 - c` distance space: e.g. `0.95` -> `0.90 / 0.975`.)*
+## 3. Perturbation Sweep (`0.5x / 2x`, exact `v0.3.0` binary)
 
-| Constant | Value | File | Class | 0.5x (`spIn +sp/-sp g a hΔ`) | 2x (`spIn +sp/-sp g a hΔ`) | Edge Case & Disposition |
+| Constant | File | Value | Class | Low (`0.5x` or lower) | High (`2x` or higher) | Notes |
 |---|---|---|---|---|---|---|
-| `SPECIES_ANI_CUTOFF` | 0.95 | `types.hpp` | `DERIVED` | 21 +52/-0 g4 a0 h0 | 13 +0/-31 g4 a0 h0 | Canonical prokaryotic species boundary (Jain et al. 2018); kept. |
-| `ANI_Z_95` | 1.6448536 | `types.hpp` | `DERIVED` | exact quantile | exact quantile | One-sided standard normal 95th percentile; kept. |
-| `T_95_15` | 1.7530504 | `stats.hpp` | `DERIVED` | exact quantile | exact quantile | One-sided Student-t (0.95, df=15) for 16-block jackknife; kept. |
-| `Z_99` *(v0.2.0)* | 2.3263479 | `stats.hpp` | `DERIVED` | exact quantile | exact quantile | One-sided standard normal 99th percentile matching `ALPHA_FDR`; kept. |
-| DTP saturation `med >= 40` *(v0.2.0)* | 40 | `stats.hpp` | `DERIVED` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | IEEE-754 double saturation (`exp(-40) < 2^-53`); kept. |
-| `chain_gap_free` | 8 | `chainer.hpp` | `DERIVED` | 0 +0/-0 g1 a4 h0 | 0 +0/-0 g0 a0 h0 | Absorbs exact `2^POS_SHIFT = 8` bp coordinate quantization. |
-| `SQP_MAX_ACTIVE` *(v0.2.0)* | 512 | `stats.hpp` | `INFRA/TILE` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Active-set SQP vs O(nnz) SQUAREM-3 memory switch; kept. |
-| EM warm-up *(v0.2.0)* | 5 | `stats.hpp` | `INFRA/TILE` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Plain EM steps before SQP; exact KKT < 1e-8 exit unchanged. |
-| EM violators *(v0.2.0)* | 32 | `stats.hpp` | `INFRA/TILE` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Max KKT-violating zero coords added/iter (plus ties); kept. |
-| EM projection *(v0.2.0)* | 1e-12 | `stats.hpp` | `INFRA/TILE` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Monotonic boundary projection when `na > 512`; kept. |
-| EM SQUAREM floor *(v0.2.0)* | -4096 | `stats.hpp` | `INFRA/TILE` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Backtracking step floor; exact KKT unchanged. |
-| `DTP_cum_n` *(v0.2.0)* | 8 | `stats.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Min bulk support (`J / 2`) before DTP tail test; flat. |
-| `DTP_loglam_cap` *(v0.2.0)* | 4.0 | `stats.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Overflow guard on `exp(Z_99 * se_log_lam)`; flat. |
-| `mask_min_owned_hits` *(v0.2.0)* | 16 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Matches `J = 16` min sketch hits for jackknife; flat. |
-| `MIN_UNIFORMITY_BEST` | 0.25 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g1 a0 h0 | Best-tier/strain occupancy floor; flat on species calls. |
-| `MIN_UNIFORMITY_RAW` | 0.10 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Pre-dedup PCR-duplicate occupancy guard; flat. |
-| `GENUS_ANI_CUTOFF` | 0.86 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g7 a0 h0 | Genus-rank ascent boundary only (0 species changes). |
-| `FAMILY_ANI_CUTOFF` | 0.78 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Family-rank ascent boundary; flat. |
-| `LCA_GENUS_MAJORITY` | 0.75 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g3 a0 h0 | 0 +0/-0 g2 a0 h0 | Multi-genus family-split LCA; 0 species changes. |
-| `CHAIN_LOOKBACK` | 16 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | DP bandwidth; flat. |
-| `CHAIN_MAX_GAP` | 1000 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Max anchor gap (bp); flat. |
-| `CHAIN_BASE_INDEL` | 64 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Base indel tolerance (bp); flat. |
-| `PE_MAX_INSERT` | 2500 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Max FR PE insert (bp); flat. |
-| `PE_MIN_OVERLAP` | -50 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Min FR overlap (bp); flat. |
-| `pe_conc_ratio` | 0.85 | `chainer.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Concordant mate preference; flat. |
-| `best_tier_q_dll` | 2 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g1 a0 h0 | Best-tier (0.5 nat) accumulator cutoff; flat. |
-| `bleed_rate_floor` | 0.005 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g1 a0 h0 | Min donor error-bleed rate; flat. |
-| `eff_bins_floor` | 32 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g1 a0 h0 | 0 +0/-0 g0 a0 h0 | Floor on divergence-adjusted `eff_b`; flat. |
-| `strain_frac_floor` | 0.05 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Min strain-accessible bin fraction; flat. |
-| `host_fast_frac` | 0.05 / 5x | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h2255 | Fast host-depletion floor; 0 species changes. |
-| `host_fast_ln1e-5` | -11.5129 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h3364 | 0 +0/-0 g0 a0 h2179 | Fast host binomial tail; 0 species changes. |
-| `host_soft_ln1e-3` | -6.9078 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h4900 | 0 +0/-0 g0 a0 h1083 | Soft host binomial tail; 0 species changes. |
-| `host_soft_llr` | 2.0 | `profiler.hpp` | `HARMLESS_FLAT` | 1 +1/-0 g1 a0 h1005 | 0 +0/-0 g0 a0 h5803 | Soft host LLR (1 borderline call at 0.5x); kept. |
-| `eps_host_min_frags` | 200 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Min host reads for empirical error estimate; flat. |
-| `eps_host_min_hitfrac` | 0.15 | `profiler.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Min host hit fraction for `eps_host`; flat. |
-| `lowcomplex_simpson` | 0.14 | `io_util.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h2775 | 0 +0/-0 g0 a0 h790 | Unbiased 3-mer Simpson index (random = 0.0156); flat. |
-| `lowcomplex_n3` | 10 | `io_util.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a0 h0 | Min 3-mers for Simpson test; flat. |
-| `lowcomplex_maxbase` | 0.85 | `io_util.hpp` | `HARMLESS_FLAT` | 2 +0/-2 g2 a3 h10946 | 0 +0/-0 g0 a0 h0 | Homopolymer guard (`0.5x = 0.425` rejects normal DNA). |
-| `AMR_MIN_DEPTH` | 1.0 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a3 h0 | Min AMR depth (3 AMR shifts at 2x). |
-| `AMR_MIN_ANI` | 0.90 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a0 h0 | 0 +0/-0 g0 a2 h0 | Standard AMRFinderPlus identity floor (2 AMR at 2x). |
-| `AMR_MIN_READS` | 3.0 | `types.hpp` | `HARMLESS_FLAT` | 0 +0/-0 g0 a3 h0 | 0 +0/-0 g0 a4 h0 | Min AMR reads (3–4 AMR shifts). |
-| `ALPHA_FDR` | 0.01 | `types.hpp` | `CLIFF/HEURISTIC` | 1 +1/-0 g1 a0 h0 | 0 +0/-0 g0 a0 h0 | Standard 1% FDR/significance level; 1 call at 0.005 (mild). |
-| `ZIP_winsor_mult` *(v0.2.0)* | 3 | `profiler.hpp` | `CLIFF/HEURISTIC` | 1 +1/-0 g0 a0 h0 | 2 +0/-2 g0 a0 h0 | `cap = max(2, 3 * med)` in ZIP GLRT (mild `+1/-2`); caps repeat stacks. |
-| `MAX_FRAG_CANDS` | 32 | `types.hpp` | `CLIFF/HEURISTIC` | 2 +3/-0 g2 a1 h0 | 1 +0/-3 g2 a0 h0 | Soft candidate cap (all `q_dll <= 4` ties kept beyond 32); shifts rare CSF bleed. |
-| `MIN_UNIQUE_READS` | 3 | `types.hpp` | `CLIFF/HEURISTIC` | 0 +0/-0 g0 a0 h0 | 5 +0/-5 g4 a0 h0 | Detection floor (`2x = 6` drops ultra-low 3–5 read pathogens); kept. |
-| `MIN_OBS_BINS` | 3 | `types.hpp` | `CLIFF/HEURISTIC` | 0 +0/-0 g0 a0 h0 | 5 +0/-5 g5 a0 h0 | Min occupied bins (`2x = 6` drops 3–5 read calls); kept. |
-| `AMR_MIN_COV_FRAC` | 0.70 | `types.hpp` | `CLIFF/HEURISTIC` | 0 +0/-0 g0 a7 h0 | 0 +0/-0 g0 a6 h0 | Min AMR gene coverage (7/6 AMR shifts); matches partial-hit practice. |
-| `bleed_tier_qd` | 16 | `profiler.hpp` | `CLIFF/HEURISTIC` | 4 +6/-0 g4 a0 h0 | 1 +0/-1 g1 a0 h0 | Shared-EC bleed window (4.0 nats); `0.5x` admits 6 sister/CSF bleed calls. |
-| `tie_tier_q_dll` | 4 | `profiler.hpp` | `CLIFF/HEURISTIC` | 3 +2/-6 g3 a1 h0 | 2 +0/-4 g3 a0 h0 | Species-unique tie window (1.0 nat); non-monotone (separates unique vs shared ECs). |
-| `MIN_LOG10_BF` | 3.0 | `types.hpp` | `CLIFF/HEURISTIC` | 3 +3/-5 g2 a0 h0 | 5 +2/-8 g4 a0 h0 | **Non-monotone:** gates both presence (`>= 3.0`) and ZIP GLRT ascent (`< 3.0`). Retained to avoid adding a separate threshold literal; candidate to decouple in a future release. |
-| `MIN_UNIFORMITY_UNIQ` | 0.40 | `types.hpp` | `CLIFF/HEURISTIC` | 5 +5/-0 g1 a0 h0 | 7 +0/-9 g8 a0 h0 | Drives `occ_ok`, circular-span width, and ZIP GLRT null `alpha_0`. A depth-aware `z_lw` sweep (`cv` in 0.12–0.25) could not replace both 0.40 and 0.25 without regressing strain or amplicon checks; retained. |
+| `ALPHA_FDR` | `types.hpp` | 0.01 | DERIVED | sp +0/-0, amr +0/-0 | sp +0/-1, amr +0/-0 | Standard 1% FDR level; gates BH/TD presence FDR, DTP tail test, circular span, and Wilks Bonferroni `span_alpha = ALPHA_FDR / ns`. |
+| `MIN_LOG10_BF` | `types.hpp` | 3.0 | CLIFF/HEURISTIC (ACCEPTED) | sp +13/-0, amr +0/-0 | sp +0/-33, amr +0/-0 | Jeffreys strong-evidence log10 Poisson GLRT (`~1000:1`). Decoupled from occupancy ascent in v0.3.0; now 100% strictly monotone (`+13/-0` at 1.5, `+0/-33` at 6.0). |
+| `MIN_UNIQUE_READS` | `types.hpp` | 3 | CLIFF/HEURISTIC (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-9, amr +0/-0 | Minimum deduplicated species-unique fragments; strictly monotone, suppresses 1-2 read singleton noise. |
+| `MIN_OBS_BINS` | `types.hpp` | 3 | CLIFF/HEURISTIC (ACCEPTED) | sp +2/-0, amr +0/-0 | sp +0/-9, amr +0/-0 | Minimum distinct occupied genomic bins; strictly monotone. |
+| `MIN_UNIFORMITY_UNIQ` | `types.hpp` | 0.40 | CLIFF/HEURISTIC (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-8, amr +0/-0 | Species-unique Lander-Waterman breadth ratio floor (retained after `z_lw` sweep showed no single-CV replacement). Occupancy GLRT replaced `0.40` with derived `0.95^23`. |
+| `MIN_UNIFORMITY_BEST` | `types.hpp` | 0.25 | CLIFF/HEURISTIC (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-4, amr +0/-0 | Best-tier / strain-level breadth ratio floor; protects shared-region strains. |
+| `MIN_UNIFORMITY_RAW` | `types.hpp` | 0.10 | HARMLESS_FLAT | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Raw (pre-dedup) breadth floor against extreme PCR/amplicon stacks; `+0/-0` across 16 inputs. |
+| `SPECIES_ANI_CUTOFF` | `types.hpp` | 0.95 | DERIVED | sp +22/-0, amr +0/-0 | sp +0/-54, amr +0/-0 | Canonical prokaryotic species ANI boundary (Jain et al. 2018); strictly monotone. |
+| `DTP_MIN_BULK_BINS` | `stats.hpp` | 8 | INFRA/TILE (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Minimum bulk support (`J / 2` for `J = 16` genomic blocks) before applying `dtp_tail_log_glrt`; `+0/-0` flat on the 16 real inputs (note: in isolation, `3` hot bins + `7` singletons yields GLRT `~58,000` vs `+ 8` singletons yields `0`; the Lander–Waterman uniformity floor dominates such sparse inputs). |
+| `TARGET_DYAD_SKETCH_SIZE` | `types.hpp` | 16384 | CLIFF/HEURISTIC (ACCEPTED) | sp +2/-2, amr +0/-0 | sp +0/-8, amr +0/-0 | Adaptive low-depth 54-bit sketch cap (`4 * TARGET_SKETCH_SIZE`); balances `LINN_LSO` sensitivity (`17->14/37`) vs clinical CSF recall (`153/158`). |
+| `DYAD_SKETCH_BUDGET` | `types.hpp` | 65536 | INFRA/TILE (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Per-genome deduplicated event budget before dyadic halving down to `4,096`; `+0/-0` flat. |
+| `CHAIN_LOOKBACK` | `types.hpp` | 16 | INFRA/TILE (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Bounded-bandwidth collinear chaining DP lookback; `+0/-0` flat. |
+| `CHAIN_MAX_GAP` | `types.hpp` | 1000 | INFRA/TILE (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Maximum inter-anchor genomic gap (bp); `+0/-0` flat. |
+| `CHAIN_BASE_INDEL` | `types.hpp` | 64 | INFRA/TILE (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Free indel slack (bp) in chaining DP; `+0/-0` flat. |
+| `PE_MAX_INSERT` | `types.hpp` | 2500 | INFRA/TILE (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Maximum concordant FR insert size (bp); `+0/-0` flat. |
+| `MAX_FRAG_CANDS` | `types.hpp` | 32 | INFRA/TILE (ACCEPTED) | sp +2/-0, amr +1/-1 | sp +1/-4, amr +2/-0 | Top-K fragment candidates retained (plus ALL near-tied hits with `q_dll <= 4`). |
+| `AMR_MIN_COV_FRAC` | `types.hpp` | 0.70 | CLIFF/HEURISTIC (ACCEPTED) | sp +0/-0, amr +1/-0 | sp +0/-0, amr +0/-4 | Minimum AMR CDS breadth fraction; strictly monotone on called AMR genes (`+1/-0`, `+0/-4`). |
+| `AMR_MIN_DEPTH` | `types.hpp` | 1.0 | HARMLESS_FLAT | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Minimum AMR CDS mean depth; `+0/-0`. |
+| `AMR_MIN_ANI` | `types.hpp` | 0.90 | CLIFF/HEURISTIC (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-2 | Minimum AMR CDS ANI; strictly monotone (`+0/-0`, `+0/-2`). |
+| `AMR_MIN_READS` | `types.hpp` | 3.0 | HARMLESS_FLAT | sp +0/-0, amr +0/-0 | sp +0/-0, amr +0/-0 | Minimum AMR CDS estimated reads; `+0/-0`. |
+| `BLEED_QD_CUTOFF` | `profiler.hpp` | 16 | CLIFF/HEURISTIC (ACCEPTED) | sp +6/-0, amr +0/-0 | sp +0/-2, amr +0/-0 | Shared-EC cross-species bleed tier (`4.0` nats). Smooth `exp(-0.25 * qd)` tested and rejected (double-penalized 1-4 nat gaps, adding `+4..5` `SALM_LSO` FPs and `+19..22` CSF calls). |
+| `TIE_QDLL_CUTOFF` | `profiler.hpp` | 4 | CLIFF/HEURISTIC (ACCEPTED) | sp +2/-0, amr +0/-0 | sp +0/-2, amr +0/-0 | Species/strain-unique and multi-species EC tie tier (`1.0` nat). |
+| `BEST_QDLL_CUTOFF` | `profiler.hpp` | 2 | CLIFF/HEURISTIC (ACCEPTED) | sp +0/-0, amr +0/-0 | sp +2/-1, amr +0/-0 | Best-tier OOA/sketch accumulation cutoff (`0.5` nat). |
 
-## 4. Not Swept (Fixed Format / Runtime Constants)
-- **Index binary format constants** (`K_MER = 23`, `S_MER = 15`, `T_OFF = 4`, `W_SYN = 9`, `SMALL_GENOME_BP = 500000`, `FRAC_BASE = 0.5`, `FRAC_DENSE = 1.0`, `CONTIG_GAP_BP = 32768`, `POS_SHIFT = 3`, `PREFIX_BITS = 22`, `AMR_PREFIX_BITS = 18`, `N_BUILD_SHARDS = 64`, `MAX_OCC_PER_GENOME = 8`, `MAX_TOTAL_POSTINGS = 512`, `MAX_SPECIES_PER_KEY = 256`, `TARGET_SKETCH_SIZE = 4096`, `MAX_SKETCH_SIZE = 8192`, `MIN/MAX_GENOME_BINS = 16/4096`, `MIN/MAX_AMR_BINS = 8/256`): require index rebuilds; `FORMAT_VERSION = 2` is byte-identical to v0.1.0. (`MAX_TOTAL_POSTINGS = 512` was audited on the 305-genome index: max 475 postings/key, 0/303 species core-collapsed; raising to 1024 would bypass the 300+300 sister-species collapse guard.)
-- **Jackknife blocks `J = 16`**, **FASTA fallback error `0.005`**, **compaction threshold `SK_EVENT_COMPACT = 16,000,000`**, and **I/O buffer/tile sizes** (`1M/2M`, `256 KiB`, `CLS_TILE = 16`, `PF = 16`, `16384/32768`, `131072`).
+## 4. Derived Mathematical Constants & Domain Clamps (Documented Exemptions)
 
-## 5. Summary & Action Taken
-1. **Removed prior to release:** The orphan 1-seed divergence veto tested during v0.2.0 development was removed after adversarial testing showed it demoted truly present species whenever an absent congener co-occurred (36/40 -> 0/40 synthetic, 3/3 -> 0/3 real *L. monocytogenes* + *L. innocua*, and dropping 42 confirmed CSF calls).
-2. **Eliminated vs v0.1.0:** Arbitrary `3 * median` sketch winsorization inside `estimate_ani_dual` was replaced by forward-search DTP containment ANI (`S_hat = n_in * (exp(-lam) + p_in) / p_in + n_hi`, without double-counting the upper tail).
-3. **Every newly introduced v0.2.0 literal** is classified `DERIVED`, `INFRA/TILE`, or `HARMLESS_FLAT` (aside from `ZIP_winsor_mult = 3`, mild `+1/-2`, reused from v0.1.0's winsorization rule).
-4. **Inherited cliffs retained transparently:** The 10 `CLIFF/HEURISTIC` rows (`0.40`, `3.0`, `3`, `3`, `q_dll <= 4`, `qd <= 16`, `32`, `0.70`, `ZIP 3x`, `0.01`) are inherited thresholds documented with exact `0.5x / 2x` behavior. `MIN_LOG10_BF = 3.0` is non-monotone because it gates both presence (`>=`) and ZIP ascent (`<`). Note: the 96-variant sweep above was recorded immediately prior to removing the orphan 1-seed veto and fixing the DTP tail term (neither change modifies any of the 48 literals' locations or introduces new literals); removing the orphan-1 veto only eliminates one consumer of `ALPHA_FDR` and `MIN_UNIQUE_READS`.
+| Constant / Bound | File | Value | Class | Justification |
+|---|---|---|---|---|
+| `ANI_Z_95` | `types.hpp` | 1.6448536269514722 | DERIVED | Exact one-sided standard normal quantile `Phi^{-1}(0.95)`. |
+| `T_95_15` | `stats.hpp` | 1.753050355692555 | DERIVED | Exact one-sided Student-t quantile `t_{0.95, 15}` for `J = 16` genomic blocks. |
+| `IQR_TO_SD` | `stats.hpp` | 1.3489795003921634 | DERIVED | Exact Gaussian IQR-to-SD factor `2 * Phi^{-1}(0.75)`. |
+| `40.0` | `stats.hpp` | 40.0 | DERIVED | IEEE-754 double Poisson saturation (`exp(-40) < 2^{-53}`). |
+| `0.5` ANI floor | `stats.hpp` | 0.5 | ACCEPTED | Consistent `[0.5, 1.0]` ANI reporting/domain floor across all ANI clamps (`estimate_ani_dual`, `stats.hpp`). |
+| `0.01`, `0.9999` | `chainer.hpp` | 0.01, 0.9999 | ACCEPTED | Numerical survival-probability clamp avoiding `log(0)` and `log(1)` in fragment LLR. |
+| `93` | `profiler.hpp` | 93 | DERIVED | Maximum FASTQ Phred+33 ASCII quality (`126 - 33 = 93`). |
+| `0.2`, `0.25`, `0.002`, `0.005`, `1e-5`, `1e-4`, `0.99` | `profiler.hpp` | see code | ACCEPTED | Error-rate / host-FPR / bleed-rate numerical bounds (`[0, 0.25]` sequencing error ceiling, `[1e-4, 0.20]` host Bloom FPR clamp). |
+| `0.05`, `1.0`, `32` | `profiler.hpp` | 0.05, 1.0, 32 | ACCEPTED | Minimum strain-accessible fraction (`5%`) and minimum effective bin floor (`32`). |
+| `16`, `24`, `32`, `4096`, `1e-8`, `1e-12`, `1e-300`, `1e6` | `_native/*.hpp` | see code | INFRA/TILE | Block count `J = 16`, prefetch/tile widths, histogram cap `4096`, and IEEE-754 solver/bisection tolerances. |
+| `occ_cons^2` | `profiler.hpp` | exponent 2 | ACCEPTED | Quadratic inverse-variance precision weights scaling shrinkage `w` smoothly to `0` at low deduplicated occupancy or incomplete coverage. |
+| `0.25` (eps_eff domain clamp) | `stats.hpp` | `0.25` | ACCEPTED | Identical to the existing `eps_eff` upper bound in `estimate_ani_dual` (`stats.hpp`); `eps_eff` is the mean Phred per-base sequencing error probability (`< 0.01` for Illumina/HiFi, `~0.01–0.10` for ONT), and `0.25` is strictly bounded below the `0.75` uniform random DNA substitution rate so malformed Phred strings cannot overflow `error_slot_min_count`. |
+| `/ 3.0`, `< 2U` (`error_slot_min_count`) | `stats.hpp` | `3.0`, `2U` | ACCEPTED | `3 = 4 - 1` DNA alphabet substitution count for 1-SNP back-mutation rate `med_u * eps / 3`; `< 2U` trivial guard (largest threshold relative to depth is `0.41 * median` at `median = 22` and `eps = 0.25`; `4/21` at `eps = 0.005`). |
+| `z_bonf` (`estimate_bulk_cov_sat`) | `stats.hpp` | `sqrt(-2*log(alpha/n_slots))` | ACCEPTED | Exact Gaussian Bonferroni upper-tail z-score derived directly from `ALPHA_FDR / n_slots` (paired with `log_poisson_sf` at `ALPHA_FDR / n_slots` for repeat trimming of `mean_all`). |

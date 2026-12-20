@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -166,9 +167,8 @@ inline bool ends_with_ci(const std::string& s, const std::string& suf) noexcept 
     if (s.size() < suf.size()) return false;
     const size_t off = s.size() - suf.size();
     for (size_t i = 0; i < suf.size(); ++i) {
-        unsigned char a = static_cast<unsigned char>(s[off + i]);
-        unsigned char b = static_cast<unsigned char>(suf[i]);
-        if (std::tolower(a) != std::tolower(b)) return false;
+        if (std::tolower(static_cast<unsigned char>(s[off + i])) !=
+            std::tolower(static_cast<unsigned char>(suf[i]))) return false;
     }
     return true;
 }
@@ -187,6 +187,10 @@ public:
         member_done_ = false;
         fp_ = std::fopen(path.c_str(), "rb");
         if (!fp_) { err = "cannot open file: " + path; return false; }
+        #if defined(__linux__) && defined(POSIX_FADV_SEQUENTIAL)
+        (void)::posix_fadvise(::fileno(fp_), 0, 0, POSIX_FADV_SEQUENTIAL);
+        #endif
+        std::setvbuf(fp_, nullptr, _IONBF, 0);
         unsigned char magic[2] = {0, 0};
         size_t n = std::fread(magic, 1, 2, fp_);
         std::rewind(fp_);
@@ -204,8 +208,9 @@ public:
             close();
             return false;
         }
-        in_buf_.resize(1 << 20);
-        out_buf_.resize(1 << 21);
+        if (is_gz_) in_buf_.resize(1 << 20);
+        else in_buf_.clear();
+        out_buf_.clear();
         pos_ = 0;
         len_ = 0;
         eof_ = false;
@@ -216,6 +221,10 @@ public:
     void close() {
         if (zs_init_) { lit_inflate_end(&zs_); zs_init_ = false; }
         if (fp_) { std::fclose(fp_); fp_ = nullptr; }
+        std::vector<unsigned char>().swap(in_buf_);
+        std::vector<char>().swap(out_buf_);
+        pos_ = 0;
+        len_ = 0;
     }
 
     // Returns true if a line was read (without trailing \r\n). Returns false on EOF or error (check ok()).
@@ -251,59 +260,93 @@ public:
     }
 
     bool ok() const noexcept { return !has_err_; }
+    bool is_eof() const noexcept { return eof_; }
+    bool is_gzip() const noexcept { return is_gz_; }
 
-private:
-    bool refill(std::string& err) {
+    // Seed unconsumed bytes back into the internal line buffer (used when falling back to getline).
+    void seed_unconsumed(const char* data, size_t n, bool mark_eof = false) {
+        out_buf_.assign(data, data + n);
         pos_ = 0;
-        len_ = 0;
+        len_ = n;
+        if (mark_eof) eof_ = true;
+    }
+
+    // Read/inflate up to cap uncompressed bytes directly into dst (zero intermediate copy).
+    // Returns false on I/O or corrupt/truncated gzip error (sets has_err_).
+    bool has_buffered() const noexcept { return pos_ < len_; }
+
+    bool read_chunk(char* dst, size_t cap, size_t& got, std::string& err) {
+        got = 0;
+        if (cap == 0) return true;
+        if (pos_ < len_) {
+            size_t take = std::min(cap, len_ - pos_);
+            std::memcpy(dst, out_buf_.data() + pos_, take);
+            pos_ += take;
+            got = take;
+            return true;
+        }
+        if (eof_) return true;
         if (!is_gz_) {
-            size_t n = std::fread(out_buf_.data(), 1, out_buf_.size(), fp_);
-            if (std::ferror(fp_)) { err = "read error"; return false; }
-            len_ = n;
+            size_t n = std::fread(dst, 1, cap, fp_);
+            if (std::ferror(fp_)) { err = "read error"; has_err_ = true; return false; }
+            got = n;
             if (n == 0) eof_ = true;
             return true;
         }
-        while (len_ == 0) {
+        while (got == 0) {
             if (zs_.avail_in == 0) {
                 size_t n = std::fread(in_buf_.data(), 1, in_buf_.size(), fp_);
-                if (std::ferror(fp_)) { err = "read error on gzip"; return false; }
+                if (std::ferror(fp_)) { err = "read error on gzip"; has_err_ = true; return false; }
                 if (n == 0) {
                     if (member_done_) {
                         eof_ = true;
                         return true;
                     }
                     err = "truncated gzip stream (unexpected EOF before trailer)";
+                    has_err_ = true;
                     return false;
                 }
                 zs_.next_in = in_buf_.data();
                 zs_.avail_in = static_cast<LitUInt>(n);
                 member_done_ = false;
             }
-            zs_.next_out = reinterpret_cast<LitByte*>(out_buf_.data());
-            zs_.avail_out = static_cast<LitUInt>(out_buf_.size());
+            LitUInt avail = static_cast<LitUInt>(std::min<size_t>(cap, 1ULL << 30));
+            zs_.next_out = reinterpret_cast<LitByte*>(dst);
+            zs_.avail_out = avail;
             int ret = lit_inflate(&zs_, Z_NO_FLUSH);
-            len_ = out_buf_.size() - zs_.avail_out;
+            got = static_cast<size_t>(avail - zs_.avail_out);
             if (ret == Z_STREAM_END) {
                 member_done_ = true;
-                if (lit_inflate_reset(&zs_) != Z_OK) { err = "inflateReset failed"; return false; }
+                if (lit_inflate_reset(&zs_) != Z_OK) { err = "inflateReset failed"; has_err_ = true; return false; }
                 if (zs_.avail_in == 0) {
-                    int ch = std::fgetc(fp_);
-                    if (ch == EOF) {
-                        if (std::ferror(fp_)) { err = "read error"; return false; }
+                    size_t n = std::fread(in_buf_.data(), 1, in_buf_.size(), fp_);
+                    if (std::ferror(fp_)) { err = "read error"; has_err_ = true; return false; }
+                    if (n == 0) {
                         eof_ = true;
                         return true;
                     }
-                    std::ungetc(ch, fp_);
-                    member_done_ = false;
-                } else {
-                    member_done_ = false;
+                    zs_.next_in = in_buf_.data();
+                    zs_.avail_in = static_cast<LitUInt>(n);
                 }
-                if (len_ > 0) return true;
+                member_done_ = false;
+                if (got > 0) return true;
             } else if (ret != Z_OK) {
                 err = "corrupt gzip stream (zlib code " + std::to_string(ret) + ")";
+                has_err_ = true;
                 return false;
             }
         }
+        return true;
+    }
+
+private:
+    bool refill(std::string& err) {
+        pos_ = 0;
+        len_ = 0;
+        if (out_buf_.empty()) out_buf_.resize(1 << 21);
+        size_t got = 0;
+        if (!read_chunk(out_buf_.data(), out_buf_.size(), got, err)) return false;
+        len_ = got;
         return true;
     }
 
@@ -410,6 +453,31 @@ struct SeqRecord {
     std::string qual;
 };
 
+struct SeqSlice {
+    uint64_t name_off = 0;
+    uint64_t seq_off = 0;
+    uint64_t qual_off = 0;
+    uint32_t name_len = 0;
+    uint32_t seq_len = 0;
+    uint32_t qual_len = 0;
+};
+
+struct SeqArena {
+    std::vector<char> data;
+    size_t data_len = 0;
+    std::vector<SeqSlice> recs;
+    bool is_fastq = false;
+    void clear() noexcept { data_len = 0; recs.clear(); is_fastq = false; }
+    void release() noexcept {
+        std::vector<char>().swap(data);
+        data_len = 0;
+        std::vector<SeqSlice>().swap(recs);
+    }
+    std::string_view name_sv(size_t i) const noexcept { return {data.data() + recs[i].name_off, recs[i].name_len}; }
+    std::string_view seq_sv(size_t i) const noexcept { return {data.data() + recs[i].seq_off, recs[i].seq_len}; }
+    std::string_view qual_sv(size_t i) const noexcept { return {data.data() + recs[i].qual_off, recs[i].qual_len}; }
+};
+
 // Strict FASTQ/FASTA reader (auto-detects on first non-empty line; rejects malformed records).
 class SeqReader {
 public:
@@ -418,6 +486,8 @@ public:
         has_pending_ = false;
         has_err_ = false;
         pending_.clear();
+        carry_.clear();
+        src_eof_ = false;
         return lr_.open(path, err);
     }
 
@@ -485,6 +555,198 @@ public:
         }
     }
 
+    bool is_gzip() const noexcept { return lr_.is_gzip(); }
+    // Peek first bytes without consuming them; returns true if the stream begins with FASTQ '@'.
+    bool peek_is_fastq(std::string& err) {
+        if (mode_ == 1) return true;
+        if (mode_ == 2) return false;
+        char buf[4096];
+        size_t got = 0;
+        if (!lr_.read_chunk(buf, sizeof(buf), got, err)) { has_err_ = true; return false; }
+        bool was_eof = lr_.is_eof();
+        if (got > 0) lr_.seed_unconsumed(buf, got, was_eof);
+        for (size_t i = 0; i < got; ++i) {
+            if (buf[i] == '\n' || buf[i] == '\r') continue;
+            return buf[i] == '@';
+        }
+        return false;
+    }
+    bool read_raw_chunk(char* dst, size_t cap, size_t& got, bool& out_eof, std::string& err) {
+        bool ok = lr_.read_chunk(dst, cap, got, err);
+        out_eof = lr_.is_eof() && !lr_.has_buffered();
+        return ok;
+    }
+
+    // Zero-copy flat-arena batch reader for FASTQ (falls back to exact next() for FASTA).
+    bool fill_arena(SeqArena& dst, size_t max_recs, size_t max_bases, bool keep_name,
+                    bool allow_base_cap, std::string& err) {
+        return fill_arena_with(dst, max_recs, max_bases, keep_name, allow_base_cap, err,
+            [&](char* buf, size_t cap, size_t& got, bool& out_eof, std::string& rerr) {
+                bool ok = lr_.read_chunk(buf, cap, got, rerr);
+                out_eof = lr_.is_eof() && !lr_.has_buffered();
+                return ok;
+            });
+    }
+
+    template <typename ReadFn>
+    bool fill_arena_with(SeqArena& dst, size_t max_recs, size_t max_bases, bool keep_name,
+                         bool allow_base_cap, std::string& err, ReadFn&& read_fn) {
+        dst.recs.clear();
+        if (has_err_) return false;
+        auto fill_fasta = [&]() -> bool {
+            dst.data.clear();
+            size_t bases = 0;
+            while (dst.recs.size() < max_recs && (dst.recs.empty() || !allow_base_cap || bases < max_bases)) {
+                if (!next(fa_tmp_, err)) break;
+                SeqSlice sl{};
+                if (keep_name) {
+                    sl.name_off = dst.data.size();
+                    sl.name_len = static_cast<uint32_t>(fa_tmp_.name.size());
+                    dst.data.insert(dst.data.end(), fa_tmp_.name.data(), fa_tmp_.name.data() + fa_tmp_.name.size());
+                }
+                sl.seq_off = dst.data.size();
+                sl.seq_len = static_cast<uint32_t>(fa_tmp_.seq.size());
+                dst.data.insert(dst.data.end(), fa_tmp_.seq.data(), fa_tmp_.seq.data() + fa_tmp_.seq.size());
+                bases += sl.seq_len;
+                dst.recs.push_back(sl);
+            }
+            dst.data_len = dst.data.size();
+            return ok();
+        };
+        if (mode_ == 2) return fill_fasta();
+
+        size_t cur_len = carry_.size();
+        if (cur_len > 0) {
+            if (dst.data.size() < cur_len) dst.data.resize(cur_len);
+            std::memcpy(dst.data.data(), carry_.data(), cur_len);
+            carry_.clear();
+        }
+        size_t p = 0;
+        size_t bases = 0;
+        auto ensure_line = [&](size_t start, size_t& line_end, size_t& next_p) -> bool {
+            while (true) {
+                if (start < cur_len) {
+                    const char* base = dst.data.data();
+                    const void* nl = std::memchr(base + start, '\n', cur_len - start);
+                    if (nl) {
+                        size_t nl_pos = static_cast<size_t>(static_cast<const char*>(nl) - base);
+                        next_p = nl_pos + 1;
+                        line_end = (nl_pos > start && base[nl_pos - 1] == '\r') ? (nl_pos - 1) : nl_pos;
+                        return true;
+                    }
+                }
+                if (src_eof_) {
+                    if (start < cur_len) {
+                        line_end = (dst.data[cur_len - 1] == '\r') ? (cur_len - 1) : cur_len;
+                        next_p = cur_len;
+                        return true;
+                    }
+                    return false;
+                }
+                constexpr size_t chunk = 2ULL << 20;
+                if (dst.data.size() < cur_len + chunk) dst.data.resize(cur_len + chunk);
+                size_t got = 0;
+                bool reof = false;
+                if (!read_fn(dst.data.data() + cur_len, chunk, got, reof, err)) {
+                    has_err_ = true;
+                    return false;
+                }
+                if (reof) src_eof_ = true;
+                cur_len += got;
+            }
+        };
+
+        if (mode_ == 0) {
+            size_t h_end = 0, np = 0;
+            while (true) {
+                if (!ensure_line(p, h_end, np)) { dst.data_len = 0; return !has_err_; }
+                if (h_end > p) break;
+                p = np;
+            }
+            if (dst.data[p] == '@') {
+                mode_ = 1;
+            } else if (dst.data[p] == '>') {
+                mode_ = 2;
+                lr_.seed_unconsumed(dst.data.data() + p, cur_len - p, src_eof_);
+                return fill_fasta();
+            } else {
+                err = "expected FASTQ '@' or FASTA '>' header";
+                has_err_ = true;
+                return false;
+            }
+        }
+
+        while (dst.recs.size() < max_recs && (dst.recs.empty() || !allow_base_cap || bases < max_bases)) {
+            size_t h_end = 0, h_np = 0;
+            while (true) {
+                if (!ensure_line(p, h_end, h_np)) {
+                    if (has_err_) return false;
+                    dst.data_len = p;
+                    return true;
+                }
+                if (h_end > p) break;
+                p = h_np;
+            }
+            if (dst.data[p] != '@') {
+                err = "malformed FASTQ header";
+                has_err_ = true;
+                return false;
+            }
+            size_t h_start = p;
+            size_t s_start = h_np, s_end = 0, s_np = 0;
+            if (!ensure_line(s_start, s_end, s_np)) {
+                if (!has_err_) err = "truncated FASTQ record (missing seq)";
+                has_err_ = true;
+                return false;
+            }
+            size_t pl_start = s_np, pl_end = 0, pl_np = 0;
+            if (!ensure_line(pl_start, pl_end, pl_np) || pl_end == pl_start || dst.data[pl_start] != '+') {
+                if (!has_err_) err = "malformed FASTQ separator (expected '+')";
+                has_err_ = true;
+                return false;
+            }
+            size_t q_start = pl_np, q_end = 0, q_np = 0;
+            if (!ensure_line(q_start, q_end, q_np)) {
+                if (!has_err_) err = "truncated FASTQ record (missing qual)";
+                has_err_ = true;
+                return false;
+            }
+            size_t slen = s_end - s_start;
+            size_t qlen = q_end - q_start;
+            if (qlen != slen) {
+                err = "FASTQ seq/qual length mismatch";
+                has_err_ = true;
+                return false;
+            }
+            SeqSlice sl{};
+            if (keep_name) {
+                sl.name_off = static_cast<uint64_t>(h_start + 1);
+                sl.name_len = static_cast<uint32_t>(h_end - h_start - 1);
+            }
+            sl.seq_off = static_cast<uint64_t>(s_start);
+            sl.seq_len = static_cast<uint32_t>(slen);
+            sl.qual_off = static_cast<uint64_t>(q_start);
+            sl.qual_len = static_cast<uint32_t>(qlen);
+            dst.recs.push_back(sl);
+            bases += slen;
+            p = q_np;
+        }
+        if (p < cur_len) {
+            carry_.assign(dst.data.data() + p, dst.data.data() + cur_len);
+        }
+        dst.data_len = p;
+        return true;
+    }
+
+    void close() {
+        lr_.close();
+        std::vector<char>().swap(carry_);
+        std::string().swap(pending_);
+        std::string().swap(line_);
+        std::string().swap(plus_);
+        fa_tmp_ = SeqRecord{};
+    }
+
     bool ok() const noexcept { return !has_err_ && lr_.ok(); }
     bool is_fastq() const noexcept { return mode_ == 1; }
 
@@ -496,13 +758,15 @@ private:
     std::string pending_;
     std::string line_;
     std::string plus_;
+    bool src_eof_ = false;
+    std::vector<char> carry_;
+    SeqRecord fa_tmp_;
 };
 
 // SDUST-like canonical 3-mer Shannon/collision score: returns true if a read is low-complexity
 // (equivalent to SDUST triplet repeat density > 2.0 on 64-bp windows, or canonical base fraction > 0.90).
 // Also checks single-kmer homopolymer/dinucleotide entropy using exact 3-mer duplicate score.
-inline bool is_low_complexity_seq(const std::string& seq) noexcept {
-    const size_t n = seq.size();
+inline bool is_low_complexity_seq(const char* seq, size_t n) noexcept {
     if (n < 16) return true;
     static constexpr uint8_t LUT[256] = {
         4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
@@ -514,7 +778,7 @@ inline bool is_low_complexity_seq(const std::string& seq) noexcept {
         4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
         4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
     };
-    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq.data());
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
     size_t valid = 0;
     uint32_t cnt1[4] = {0, 0, 0, 0};
     uint32_t cnt3[64] = {0};
@@ -543,6 +807,9 @@ inline bool is_low_complexity_seq(const std::string& seq) noexcept {
     if (static_cast<double>(max1) / static_cast<double>(valid) > 0.85) return true;
     if (simpson_u > 0.14) return true;
     return false;
+}
+inline bool is_low_complexity_seq(const std::string& seq) noexcept {
+    return is_low_complexity_seq(seq.data(), seq.size());
 }
 
 inline std::vector<std::string> split_tab(const std::string& s) {

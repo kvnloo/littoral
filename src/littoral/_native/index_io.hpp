@@ -9,8 +9,11 @@
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -198,6 +201,45 @@ public:
         return true;
     }
 
+    // Advise the kernel it may discard read-only mmap pages of query-only lookup tables
+    // (host Bloom, main radix table, AMR radix table) once the read-streaming phase finishes,
+    // without touching metadata or sketch_hashes or any shared boundary page.
+    void release_query_tables() noexcept {
+        #if defined(MADV_DONTNEED)
+        if (!base_ || size_ == 0) return;
+        const long psz_l = ::sysconf(_SC_PAGESIZE);
+        if (psz_l <= 0) return;
+        const size_t psz = static_cast<size_t>(psz_l);
+        auto drop_range = [&](uint64_t off, uint64_t bytes) noexcept {
+            if (bytes == 0 || off >= size_) return;
+            uint64_t end = std::min<uint64_t>(size_, off + bytes);
+            uint64_t a_start = (off + psz - 1ULL) & ~(psz - 1ULL);
+            uint64_t a_end = end & ~(psz - 1ULL);
+            if (a_end > a_start) {
+                (void)::madvise(const_cast<unsigned char*>(base_ + a_start),
+                                static_cast<size_t>(a_end - a_start), MADV_DONTNEED);
+            }
+        };
+        if (hdr.has_host && hdr.host_n_blocks > 0) drop_range(hdr.off_host_bloom, hdr.host_n_blocks * 64ULL);
+        drop_range(hdr.off_prefix, (PREFIX_SIZE + 1ULL) * sizeof(uint32_t));
+        drop_range(hdr.off_key_suf, hdr.n_keys * sizeof(uint32_t));
+        drop_range(hdr.off_val, hdr.n_keys * sizeof(uint64_t));
+        drop_range(hdr.off_overflow, hdr.n_overflow * sizeof(uint64_t));
+        if (hdr.has_amr) {
+            drop_range(hdr.off_amr_prefix, (AMR_PREFIX_SIZE + 1ULL) * sizeof(uint32_t));
+            drop_range(hdr.off_amr_key_suf, hdr.n_amr_keys * sizeof(uint32_t));
+            drop_range(hdr.off_amr_val, hdr.n_amr_keys * sizeof(uint64_t));
+            drop_range(hdr.off_amr_overflow, hdr.n_amr_overflow * sizeof(uint64_t));
+        }
+        host_bloom = BloomView{};
+        amr_tbl = RadixTableView{};
+        #endif
+    }
+
+    void invalidate_main_table() noexcept {
+        main_tbl = RadixTableView{};
+    }
+
     void close() {
         if (base_) {
             ::munmap(const_cast<unsigned char*>(base_), size_);
@@ -214,8 +256,7 @@ public:
     }
 
     std::string_view get_str(uint32_t off, uint32_t len) const noexcept {
-        const uint64_t uoff = static_cast<uint64_t>(off);
-        const uint64_t ulen = static_cast<uint64_t>(len);
+        const uint64_t uoff = off, ulen = len;
         if (uoff > hdr.str_pool_bytes || ulen > hdr.str_pool_bytes - uoff) return {};
         return std::string_view(str_pool + off, len);
     }
@@ -427,15 +468,9 @@ inline int build_index(const BuildConfig& cfg) {
                 return lit::EXIT_INPUT_ERR;
             }
         }
-        const size_t i_gid = cmap["genome_id"];
-        const size_t i_path = cmap["path"];
-        const size_t i_tid = cmap["taxid"];
-        const size_t i_sp = cmap["species_taxid"];
-        const size_t i_gen = cmap["genus_taxid"];
-        const size_t i_fam = cmap["family_taxid"];
-        const size_t i_grp = cmap["group"];
-        const size_t i_bp = cmap["genome_bp"];
-        const size_t i_org = cmap["organism_name"];
+        const size_t i_gid = cmap["genome_id"], i_path = cmap["path"], i_tid = cmap["taxid"];
+        const size_t i_sp = cmap["species_taxid"], i_gen = cmap["genus_taxid"], i_fam = cmap["family_taxid"];
+        const size_t i_grp = cmap["group"], i_bp = cmap["genome_bp"], i_org = cmap["organism_name"];
         const size_t max_col = std::max({i_gid, i_path, i_tid, i_sp, i_gen, i_fam, i_grp, i_bp, i_org});
         while (lr.getline(line, err)) {
             if (line.empty()) continue;
@@ -558,35 +593,203 @@ inline int build_index(const BuildConfig& cfg) {
         int host_err = 0;
         std::string host_err_msg;
         std::mutex err_mtx;
-        // Read host files in parallel (typically 2 files: GRCh38 + CHM13).
+        std::mutex q_mtx;
+        std::condition_variable q_cv;
+        auto set_host_err = [&](const std::string& msg) {
+            {
+                std::lock_guard<std::mutex> lk(err_mtx);
+                if (!host_err) host_err_msg = msg;
+                __atomic_store_n(&host_err, 1, __ATOMIC_RELAXED);
+            }
+            {
+                std::lock_guard<std::mutex> qlk(q_mtx);
+            }
+            q_cv.notify_all();
+        };
+        auto insert_chunk_prefetched = [&](const std::string& chunk, std::vector<uint64_t>& hbuf) {
+            constexpr size_t HBUF_CAP = 4096;
+            constexpr size_t PF = 24;
+            hbuf.clear();
+            auto flush_h = [&]() noexcept {
+                const size_t n = hbuf.size();
+                if (n == 0) return;
+                for (size_t u = 0; u < std::min(n, PF); ++u) bloom.prefetch_write(hbuf[u]);
+                for (size_t u = 0; u < n; ++u) {
+                    if (u + PF < n) bloom.prefetch_write(hbuf[u + PF]);
+                    bloom.insert_atomic(hbuf[u]);
+                }
+                hbuf.clear();
+            };
+            extract_open_syncmers(chunk.data(), chunk.size(),
+                [&](uint32_t, bool, uint64_t h) {
+                    hbuf.push_back(h);
+                    if (hbuf.size() >= HBUF_CAP) flush_h();
+                });
+            flush_h();
+        };
+
+        // Stream host FASTA/FASTQ in 4 MiB overlapping chunks (overlap = K_MER - 1 so every
+        // k-mer spanning a chunk boundary is covered; Bloom OR is idempotent and order-invariant).
+        // Avoids buffering 250 Mb chromosomes and fans out Bloom insertions across all threads.
+        constexpr size_t HOST_CHUNK_BP = 4ULL << 20;
+        constexpr size_t OVERLAP_BP = static_cast<size_t>(K_MER - 1);
+        const int n_threads = std::max(1, cfg.threads);
         const int nh = static_cast<int>(cfg.host_paths.size());
-        #ifdef _OPENMP
-        #pragma omp parallel for schedule(dynamic, 1)
-        #endif
-        for (int hi = 0; hi < nh; ++hi) {
-            if (__atomic_load_n(&host_err, __ATOMIC_RELAXED)) continue;
-            lit::SeqReader sr;
-            std::string err;
-            if (!sr.open(cfg.host_paths[static_cast<size_t>(hi)], err)) {
-                std::lock_guard<std::mutex> lk(err_mtx);
-                host_err_msg = err;
-                __atomic_store_n(&host_err, 1, __ATOMIC_RELAXED);
-                continue;
+        const int n_readers = std::min(nh, n_threads);
+        const int n_workers = (n_threads >= 2) ? n_threads : 0;
+        const size_t q_cap = static_cast<size_t>(std::max(4, n_workers * 2));
+
+        std::deque<std::string> work_q;
+        std::deque<std::string> free_q;
+        int readers_done = 0;
+
+        auto get_buf = [&]() -> std::string {
+            std::lock_guard<std::mutex> lk(q_mtx);
+            if (!free_q.empty()) {
+                std::string s = std::move(free_q.back());
+                free_q.pop_back();
+                s.clear();
+                return s;
             }
-            lit::SeqRecord rec;
-            while (sr.next(rec, err)) {
-                if (__atomic_load_n(&host_err, __ATOMIC_RELAXED)) break;
-                extract_open_syncmers(rec.seq.data(), rec.seq.size(),
-                    [&](uint32_t, bool, uint64_t h) noexcept {
-                        bloom.insert_atomic(h);
-                    });
+            return std::string();
+        };
+        std::vector<uint64_t> inline_hbuf;
+        if (n_workers == 0) inline_hbuf.reserve(4096);
+        auto submit_buf = [&](std::string&& s) {
+            if (s.size() < static_cast<size_t>(K_MER)) return;
+            if (n_workers == 0) {
+                insert_chunk_prefetched(s, inline_hbuf);
+                return;
             }
-            if (!sr.ok()) {
-                std::lock_guard<std::mutex> lk(err_mtx);
-                host_err_msg = err;
-                __atomic_store_n(&host_err, 1, __ATOMIC_RELAXED);
+            std::unique_lock<std::mutex> lk(q_mtx);
+            q_cv.wait(lk, [&]() { return work_q.size() < q_cap || __atomic_load_n(&host_err, __ATOMIC_RELAXED); });
+            if (__atomic_load_n(&host_err, __ATOMIC_RELAXED)) return;
+            work_q.push_back(std::move(s));
+            lk.unlock();
+            q_cv.notify_one();
+        };
+
+        auto stream_host_file = [&](const std::string& path) {
+            lit::StrictLineReader lr;
+            std::string err, line;
+            if (!lr.open(path, err)) { set_host_err(err); return; }
+            std::string cur = get_buf();
+            int mode = 0; // 1=FASTQ, 2=FASTA
+            while (!__atomic_load_n(&host_err, __ATOMIC_RELAXED) && lr.getline(line, err)) {
+                if (mode == 0) {
+                    if (line.empty()) continue;
+                    if (line[0] == '@') mode = 1;
+                    else if (line[0] == '>') { mode = 2; continue; }
+                    else { set_host_err("expected FASTQ '@' or FASTA '>' header"); return; }
+                }
+                if (mode == 2) {
+                    if (!line.empty() && line[0] == '>') {
+                        if (cur.size() >= static_cast<size_t>(K_MER)) {
+                            submit_buf(std::move(cur));
+                            cur = get_buf();
+                        } else {
+                            cur.clear();
+                        }
+                        continue;
+                    }
+                    cur.append(line);
+                    if (cur.size() >= HOST_CHUNK_BP) {
+                        std::string next_buf = get_buf();
+                        next_buf.assign(cur.data() + cur.size() - OVERLAP_BP, OVERLAP_BP);
+                        submit_buf(std::move(cur));
+                        cur = std::move(next_buf);
+                    }
+                } else {
+                    if (line.empty()) continue;
+                    if (line[0] != '@') { set_host_err("malformed FASTQ header"); return; }
+                    std::string seq, plus, qual;
+                    if (!lr.getline(seq, err)) { set_host_err(lr.ok() ? "truncated FASTQ record (missing seq)" : err); return; }
+                    if (!lr.getline(plus, err) || plus.empty() || plus[0] != '+') { set_host_err(lr.ok() ? "malformed FASTQ separator (expected '+')" : err); return; }
+                    if (!lr.getline(qual, err)) { set_host_err(lr.ok() ? "truncated FASTQ record (missing qual)" : err); return; }
+                    if (qual.size() != seq.size()) { set_host_err("FASTQ seq/qual length mismatch"); return; }
+                    if (!cur.empty()) cur.push_back('N'); // break k-mers across independent reads
+                    cur.append(seq);
+                    if (cur.size() >= HOST_CHUNK_BP) {
+                        submit_buf(std::move(cur));
+                        cur = get_buf();
+                    }
+                }
             }
+            if (!lr.ok()) { set_host_err(err); return; }
+            if (cur.size() >= static_cast<size_t>(K_MER)) submit_buf(std::move(cur));
+        };
+
+        std::vector<std::thread> workers;
+        workers.reserve(static_cast<size_t>(n_workers));
+        for (int w = 0; w < n_workers; ++w) {
+            workers.emplace_back([&]() {
+                std::vector<uint64_t> hbuf;
+                hbuf.reserve(4096);
+                while (true) {
+                    std::string chunk;
+                    {
+                        std::unique_lock<std::mutex> lk(q_mtx);
+                        q_cv.wait(lk, [&]() {
+                            return !work_q.empty() || readers_done == nh || __atomic_load_n(&host_err, __ATOMIC_RELAXED);
+                        });
+                        if (__atomic_load_n(&host_err, __ATOMIC_RELAXED)) break;
+                        if (work_q.empty()) {
+                            if (readers_done == nh) break;
+                            continue;
+                        }
+                        chunk = std::move(work_q.front());
+                        work_q.pop_front();
+                    }
+                    q_cv.notify_all();
+                    insert_chunk_prefetched(chunk, hbuf);
+                    if (chunk.capacity() <= HOST_CHUNK_BP * 2ULL) {
+                        std::lock_guard<std::mutex> lk(q_mtx);
+                        if (free_q.size() < q_cap) free_q.push_back(std::move(chunk));
+                    }
+                }
+            });
         }
+        if (n_readers <= 1) {
+            for (int hi = 0; hi < nh; ++hi) {
+                if (__atomic_load_n(&host_err, __ATOMIC_RELAXED)) break;
+                stream_host_file(cfg.host_paths[static_cast<size_t>(hi)]);
+                {
+                    std::lock_guard<std::mutex> lk(q_mtx);
+                    ++readers_done;
+                }
+                q_cv.notify_all();
+            }
+        } else {
+            int next_hi = 0;
+            std::mutex hi_mtx;
+            std::vector<std::thread> readers;
+            readers.reserve(static_cast<size_t>(n_readers));
+            for (int ri = 0; ri < n_readers; ++ri) {
+                readers.emplace_back([&]() {
+                    while (true) {
+                        int hi = -1;
+                        {
+                            std::lock_guard<std::mutex> lk(hi_mtx);
+                            if (next_hi >= nh || __atomic_load_n(&host_err, __ATOMIC_RELAXED)) break;
+                            hi = next_hi++;
+                        }
+                        stream_host_file(cfg.host_paths[static_cast<size_t>(hi)]);
+                        {
+                            std::lock_guard<std::mutex> lk(q_mtx);
+                            ++readers_done;
+                        }
+                        q_cv.notify_all();
+                    }
+                });
+            }
+            for (auto& rt : readers) rt.join();
+        }
+        {
+            std::lock_guard<std::mutex> lk(q_mtx);
+            readers_done = nh;
+        }
+        q_cv.notify_all();
+        for (auto& wt : workers) wt.join();
         if (host_err) {
             std::cerr << "error reading host: " << host_err_msg << "\n";
             return lit::EXIT_INPUT_ERR;
@@ -689,6 +892,12 @@ inline int build_index(const BuildConfig& cfg) {
                 if (__atomic_load_n(&gen_err, __ATOMIC_RELAXED)) break;
                 const size_t clen = rec.seq.size();
                 if (clen >= static_cast<size_t>(K_MER)) {
+                    if (virt_off + static_cast<uint64_t>(clen) > ((POSQ_MASK + 1ULL) << POS_SHIFT)) {
+                        std::lock_guard<std::mutex> lk(gerr_mtx);
+                        gen_err_msg = "genome virtual length (including 32 kb contig gaps) exceeds 2.147 Gb pos_q limit";
+                        __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
+                        break;
+                    }
                     // Target syncmers.
                     extract_open_syncmers(rec.seq.data(), clen,
                         [&](uint32_t pos, bool is_rev, uint64_t h) {

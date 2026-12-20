@@ -282,15 +282,16 @@ inline double solve_ztp_lambda(double r) noexcept {
 }
 
 
-// Exact one-sided zero-inflated Poisson (ZIP) generalized likelihood-ratio statistic
-// (in log10 units) testing H0: covered genome fraction alpha >= alpha0 against H1: alpha < alpha0.
-inline double zip_occupancy_log10_glrt(uint64_t n_sum, uint32_t n_occ, double b0) noexcept {
+// Exact one-sided zero-inflated Poisson (ZIP) log-likelihood ratio (in nats, ll1 - ll0 >= 0)
+// testing H0: covered genome fraction alpha >= alpha0 (b0 = alpha0 * B) against H1: alpha < alpha0.
+inline double zip_occupancy_log_glrt(uint64_t n_sum, uint32_t n_occ, double b0) noexcept {
     if (n_occ == 0 || b0 <= 0.0 || n_sum <= static_cast<uint64_t>(n_occ)) return 0.0;
     const double u = static_cast<double>(n_occ);
     if (u >= b0) return 0.0;
     const double n = static_cast<double>(n_sum);
-    const double lam_hat = solve_ztp_lambda(n / u);
-    const double det_hat = -std::expm1(-lam_hat);
+    const double r = n / u;
+    const double lam_hat = (r >= 40.0) ? r : solve_ztp_lambda(r);
+    const double det_hat = (lam_hat >= 40.0) ? 1.0 : -std::expm1(-lam_hat);
     if (det_hat <= 1e-12) return 0.0;
     const double alpha_hat = (u / b0) / det_hat;
     if (alpha_hat >= 1.0) return 0.0;
@@ -301,7 +302,11 @@ inline double zip_occupancy_log10_glrt(uint64_t n_sum, uint32_t n_occ, double b0
     const double lam0 = n / b0;
     const double ll0 = -n + n * std::log(lam0);
     const double diff = ll1 - ll0;
-    return (diff > 0.0) ? std::min(1e6, diff / std::log(10.0)) : 0.0;
+    return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
+}
+
+inline double zip_occupancy_log10_glrt(uint64_t n_sum, uint32_t n_occ, double b0) noexcept {
+    return zip_occupancy_log_glrt(n_sum, n_occ, b0) / std::log(10.0);
 }
 
 // Mode-centered exact moments and interval mass of doubly-truncated Poisson (1 <= X <= T).
@@ -375,6 +380,341 @@ inline double solve_dtp_lambda(double r, uint32_t T) noexcept {
     return 0.5 * (lo + hi);
 }
 
+// Minimum bulk support (J / 2 for J = 16 genomic blocks) before applying forward-search DTP tail test.
+static constexpr uint32_t DTP_MIN_BULK_BINS = 8U;
+
+// Mode-centered log-space normalizing constant and mean of right-truncated Poisson (0 <= X <= T).
+// Returns mean_le = E[X | 0 <= X <= T] and log_z = log(sum_{c=0}^T lam^c / c!) so that
+// log P(0 <= X <= T) = -lam + log_z without underflow even when lam >> T.
+inline void rtp_log_stats(double lam, uint32_t T, double& mean_le, double& log_z) noexcept {
+    if (lam <= 0.0 || T == 0U) {
+        mean_le = 0.0;
+        log_z = 0.0;
+        return;
+    }
+    if (lam < 1e-8) {
+        mean_le = lam / (1.0 + lam);
+        log_z = std::log1p(lam);
+        return;
+    }
+    const uint32_t mode = static_cast<uint32_t>(std::min<double>(std::floor(lam), static_cast<double>(T)));
+    double sw = 1.0;
+    double sc = static_cast<double>(mode);
+    double w = 1.0;
+    for (uint32_t c = mode + 1U; c <= T; ++c) {
+        w *= lam / static_cast<double>(c);
+        if (w < 1e-18) break;
+        sw += w;
+        sc += static_cast<double>(c) * w;
+    }
+    w = 1.0;
+    for (uint32_t c = mode; c-- > 0U;) {
+        w *= static_cast<double>(c + 1U) / lam;
+        if (w < 1e-18) break;
+        sw += w;
+        sc += static_cast<double>(c) * w;
+    }
+    mean_le = sc / sw;
+    log_z = static_cast<double>(mode) * std::log(lam)
+          - std::lgamma(static_cast<double>(mode + 1U))
+          + std::log(sw);
+}
+
+// Exact one-sided log-likelihood ratio (in nats, ll1 - ll0 >= 0) testing H0: X ~ ZTP(lam)
+// (right-censored above T) against H1: bulk 1 <= X <= T ~ DTP(lam) with excess upper-tail
+// mass P(X > T | X >= 1) > P_ZTP(X > T; lam). Handles the singleton-only boundary cum_s == cum_n
+// continuously as lam_t -> 0.
+inline double dtp_tail_log_glrt(uint32_t cum_n, uint64_t cum_s, uint32_t obs_gt, uint32_t T) noexcept {
+    if (cum_n == 0U || obs_gt == 0U || T <= 1U) return 0.0;
+    const uint64_t cn64 = static_cast<uint64_t>(cum_n);
+    if (cum_s < cn64 || cum_s >= cn64 * static_cast<uint64_t>(T)) return 0.0;
+    const double cn = static_cast<double>(cum_n);
+    const double cs = static_cast<double>(cum_s);
+    const double og = static_cast<double>(obs_gt);
+    const double tot = cn + og;
+    const double td = static_cast<double>(T);
+    const double lg_t1 = std::lgamma(td + 1.0);
+    const uint64_t t_next = static_cast<uint64_t>(T) + 1ULL;
+
+    double ll1 = 0.0;
+    double lo_x = 0.0;
+    if (cum_s > cn64) {
+        const double lam_t = solve_dtp_lambda(cs / cn, T);
+        if (!std::isfinite(lam_t) || lam_t <= 1e-9) return 0.0;
+        double mt = 0.0, vt = 0.0, pin = 0.0, pgt = 0.0;
+        dtp_moments(lam_t, T, mt, vt, pin, pgt);
+        if (pin <= 1e-12) return 0.0;
+        const double lpg_t = log_poisson_sf(t_next, lam_t);
+        if (std::log(og) - std::log(cn) <= lpg_t - std::log(pin)) return 0.0;
+        ll1 = cs * std::log(lam_t) - cn * lam_t - cn * std::log(pin)
+            + cn * std::log(cn / tot) + og * std::log(og / tot);
+        lo_x = std::log(lam_t);
+    } else {
+        ll1 = cn * std::log(cn / tot) + og * std::log(og / tot);
+        lo_x = -20.0;
+    }
+
+    // Score d/d(log lam) of the strictly concave right-censored ZTP log-likelihood.
+    auto dll = [&](double x) noexcept -> double {
+        const double l = std::exp(x);
+        const double lpt = td * x - l - lg_t1;
+        const double lpg = log_poisson_sf(t_next, l);
+        const double arg = x + lpt - lpg;
+        const double gt_term = (arg < 500.0) ? std::exp(arg) : 1e200;
+        const double det_term = (l >= 40.0) ? 0.0
+                              : ((l < 1e-8) ? (1.0 - 0.5 * l) : (l * std::exp(-l) / (-std::expm1(-l))));
+        return cs - cn * l + og * gt_term - tot * det_term;
+    };
+    while (cum_s == cn64 && dll(lo_x) <= 0.0 && lo_x > -40.0) lo_x -= 4.0;
+    if (dll(lo_x) <= 0.0) return 0.0;
+    double hi_x = std::log(std::max(std::exp(lo_x) * 4.0, td + 4.0));
+    for (int it = 0; it < 30; ++it) {
+        if (dll(hi_x) <= 0.0 || hi_x >= 12.0) break;
+        hi_x += 2.0;
+    }
+    for (int it = 0; it < 60; ++it) {
+        const double mid = 0.5 * (lo_x + hi_x);
+        if (dll(mid) > 0.0) lo_x = mid;
+        else hi_x = mid;
+    }
+    const double x0 = 0.5 * (lo_x + hi_x);
+    const double l0 = std::exp(x0);
+    const double lpg0 = log_poisson_sf(t_next, l0);
+    if (lpg0 <= -1e100) return std::min(1e6, std::max(0.0, ll1));
+    const double log_det0 = (l0 >= 40.0) ? 0.0 : std::log(-std::expm1(-l0));
+    const double ll0 = cs * x0 - cn * l0 + og * lpg0 - tot * log_det0;
+    const double diff = ll1 - ll0;
+    return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
+}
+
+// Exact one-sided doubly-truncated Poisson (DTP) occupancy log-likelihood ratio (in nats, >= 0)
+// testing H0: covered genome fraction alpha >= alpha0 (b0 = alpha0 * B) against H1: alpha < alpha0.
+// Separates the single-copy bulk (1 <= c <= T) from high-copy repeat/hotspot outlier bins (c > T)
+// by forward search starting at T = max(2, median_nz) and stopping at the first T whose excess
+// upper-tail mass rejects ZTP(lam) at one-sided Wilks level tail_alpha (0.5 * erfc(sqrt(g))).
+// Evaluates the exact right-truncated ZIP vs right-truncated Poisson GLRT on the bulk bins 0..T,
+// treating the n_hi outlier bins as occupied above T (b_rem = b0 - n_hi). Under H0, 2 * return_val
+// follows 0.5 * delta_0 + 0.5 * chi2_1 (one-sided p = 0.5 * erfc(sqrt(return_val))).
+// Note: permutes nz_cnts in place via nth_element; result is strictly invariant to input order.
+inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
+                                     double tail_alpha = 0.01) {
+    const size_t u_sz = nz_cnts.size();
+    if (u_sz == 0 || b0 <= 0.0) return 0.0;
+    const uint32_t u32 = static_cast<uint32_t>(u_sz);
+    if (static_cast<double>(u32) >= b0) return 0.0;
+
+    uint32_t cmax = 0;
+    uint64_t sum_all = 0;
+    for (uint32_t c : nz_cnts) {
+        if (c > cmax) cmax = c;
+        sum_all += c;
+    }
+    if (sum_all <= static_cast<uint64_t>(u32)) return 0.0;
+
+    std::nth_element(nz_cnts.begin(), nz_cnts.begin() + u_sz / 2, nz_cnts.end());
+    const uint32_t med = nz_cnts[u_sz / 2];
+    // IEEE-754 saturation (exp(-40) < 2^-53): bulk is fully occupied (p_0 = 0).
+    if (med >= 40U) {
+        return zip_occupancy_log_glrt(sum_all, u32, b0);
+    }
+
+    const uint32_t H = std::min<uint32_t>(cmax, 4096U);
+    uint32_t T = std::min<uint32_t>(H, std::max<uint32_t>(2U, med));
+    std::vector<uint32_t> hist(static_cast<size_t>(H) + 1U, 0U);
+    for (uint32_t c : nz_cnts) {
+        if (c <= H) hist[c] += 1U;
+    }
+    uint32_t cum_n = 0;
+    uint64_t cum_s = 0;
+    for (uint32_t c = 1U; c <= T; ++c) {
+        cum_n += hist[c];
+        cum_s += static_cast<uint64_t>(c) * hist[c];
+    }
+    while (T < H) {
+        const uint32_t obs_gt = u32 - cum_n;
+        if (obs_gt == 0U) break;
+        if (cum_n >= DTP_MIN_BULK_BINS && cum_s < static_cast<uint64_t>(cum_n) * static_cast<uint64_t>(T)) {
+            const double g_tail = dtp_tail_log_glrt(cum_n, cum_s, obs_gt, T);
+            if (0.5 * std::erfc(std::sqrt(g_tail)) < tail_alpha) break;
+        }
+        ++T;
+        cum_n += hist[T];
+        cum_s += static_cast<uint64_t>(T) * hist[T];
+    }
+
+    const uint32_t n_in = cum_n;
+    const uint64_t s_in = cum_s;
+    const uint32_t n_hi = u32 - n_in;
+    if (T == H && n_hi > 0U && n_in < DTP_MIN_BULK_BINS) return zip_occupancy_log_glrt(sum_all, u32, b0);
+    const double b_rem = b0 - static_cast<double>(n_hi);
+    const double ni = static_cast<double>(n_in);
+    if (n_in == 0U || s_in <= static_cast<uint64_t>(n_in) || b_rem <= ni) return 0.0;
+
+    const double si = static_cast<double>(s_in);
+    const double td = static_cast<double>(T);
+    const double target = si / b_rem;
+    if (target <= 1e-12 || target >= td - 1e-12) return 0.0;
+
+    // Null MLE lam0 solving E[X | 0 <= X <= T] = s_in / b_rem.
+    double lo = 0.0;
+    double hi = std::max(1.0, 2.0 * target);
+    double ml = 0.0, lz = 0.0;
+    for (int it = 0; it < 40; ++it) {
+        rtp_log_stats(hi, T, ml, lz);
+        if (ml >= target || hi >= 1e9) break;
+        hi *= 2.0;
+    }
+    for (int it = 0; it < 60; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        rtp_log_stats(mid, T, ml, lz);
+        if (ml < target) lo = mid;
+        else hi = mid;
+    }
+    const double lam0 = 0.5 * (lo + hi);
+    double ml0 = 0.0, lz0 = 0.0;
+    rtp_log_stats(lam0, T, ml0, lz0);
+    double ll0 = si * std::log(std::max(1e-300, lam0)) - b_rem * lz0;
+
+    const double p_occ = ni / b_rem;
+    const bool bulk_saturated = (s_in >= static_cast<uint64_t>(n_in) * static_cast<uint64_t>(T));
+    double lam1 = bulk_saturated ? std::numeric_limits<double>::infinity()
+                                 : solve_dtp_lambda(si / ni, T);
+    double ll1 = 0.0;
+    if (!std::isfinite(lam1)) {
+        // Exact continuous lam1 -> inf limit: P_H1(X = T | X <= T) = p_occ, P_H1(X = 0 | X <= T) = 1 - p_occ.
+        ll1 = ni * std::log(p_occ) + (b_rem - ni) * std::log1p(-p_occ);
+        ll0 -= ni * std::lgamma(td + 1.0);
+    } else {
+        double ml1 = 0.0, lz1 = 0.0;
+        rtp_log_stats(lam1, T, ml1, lz1);
+        const double q_in1 = (lz1 >= 40.0) ? 1.0 : -std::expm1(-lz1);
+        if (q_in1 <= 1e-12) return 0.0;
+        const double m1 = ni / q_in1;
+        if (m1 >= b_rem) return 0.0;
+        const double alpha1 = m1 / b_rem;
+        ll1 = ni * std::log(std::max(1e-300, alpha1))
+            + si * std::log(std::max(1e-300, lam1))
+            - ni * lz1
+            + (b_rem - ni) * std::log1p(-p_occ);
+    }
+    const double diff = ll1 - ll0;
+    return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
+}
+
+// PCR-duplicate- and repeat-immune bulk k-mer coverage estimator with exact Poisson
+// full-coverage saturation weighting. Computes raw (non-deduplicated) interquartile mean
+// (25th..75th percentile) over nonzero owned sketch slots (immune to high-copy repeats,
+// 16-bp fragment-signature saturation, and compound-Poisson PCR-duplicate overdispersion)
+// and weights smoothly by p_full = exp(-n_slots * exp(-iqm_u)), the exact Poisson
+// probability that all n_slots deduplicated sketch hashes are observed at least once
+// (0 at low deduplicated depth or PCR-duplicated sparse loci, 1 at deep saturation).
+struct BulkCovEstimate {
+    double cov = 0.0;
+    double det = 0.0;
+    double se_log = 1e9;
+    uint32_t n_nz = 0;
+    uint32_t n_slots = 0;
+    double mean_all = 0.0;
+};
+
+// No-switch, no-cap Bonferroni filter for 1-SNP sequencing-error back-mutation hits (3 = 4 - 1
+// DNA substitutions): a deduplicated sketch count is excluded only if it lies strictly below
+// both the Bonferroni upper quantile of Pois(med_u * eps / 3) (error process) and the
+// Bonferroni lower quantile of Pois(med_u) (bulk process), each at alpha / n_slots.
+// At low depth the bulk lower-tail condition yields 1 automatically (zero slots dropped).
+inline uint32_t error_slot_min_count(uint32_t med_u, uint32_t n_slots, double eps, double alpha) noexcept {
+    if (med_u < 2U || n_slots == 0U || eps <= 0.0 || alpha <= 0.0) return 1U;
+    const double lam_err = static_cast<double>(med_u) * (eps / 3.0);
+    const double log_thr = std::log(alpha / static_cast<double>(n_slots));
+    uint32_t mc = 1U;
+    while (mc < med_u && log_poisson_sf(mc, lam_err) >= log_thr) ++mc;
+    const double lam = static_cast<double>(med_u);
+    const double log_lam = std::log(lam);
+    uint32_t c = 0U;
+    double logterm = -lam;
+    double logcdf = logterm;
+    while (logcdf < log_thr && c < mc) {
+        ++c;
+        logterm += log_lam - std::log(static_cast<double>(c));
+        const double hi = std::max(logcdf, logterm);
+        const double lo = std::min(logcdf, logterm);
+        logcdf = hi + std::log1p(std::exp(lo - hi));
+    }
+    return std::max<uint32_t>(1U, std::min<uint32_t>(mc, c));
+}
+
+inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
+                                             const uint32_t* raw_counts,
+                                             uint32_t n_slots,
+                                             double eps_eff = 0.0,
+                                             double tail_alpha = 0.01) {
+    BulkCovEstimate out;
+    out.n_slots = n_slots;
+    if (uniq_counts == nullptr || raw_counts == nullptr || n_slots < 16U) return out;
+    std::vector<uint32_t> nz_u, nz_r;
+    nz_u.reserve(std::min<uint32_t>(n_slots, 4096U));
+    nz_r.reserve(std::min<uint32_t>(n_slots, 4096U));
+    uint64_t sum_u = 0, sum_r = 0;
+    for (uint32_t u = 0; u < n_slots; ++u) {
+        uint32_t cu = uniq_counts[u], cr = raw_counts[u];
+        if (cu > 0U && cr > 0U) { nz_u.push_back(cu); nz_r.push_back(cr); sum_u += cu; sum_r += cr; }
+    }
+    if (nz_r.size() < 16U) { out.n_nz = static_cast<uint32_t>(nz_r.size()); return out; }
+    std::sort(nz_u.begin(), nz_u.end());
+    const uint32_t med_u0 = nz_u[nz_u.size() / 2];
+    const uint32_t mc0 = error_slot_min_count(med_u0, n_slots, std::clamp(eps_eff, 0.0, 0.25), tail_alpha);
+    if (mc0 > 1U) {
+        nz_u.clear(); nz_r.clear(); sum_u = 0; sum_r = 0;
+        for (uint32_t u = 0; u < n_slots; ++u) {
+            uint32_t cu = uniq_counts[u], cr = raw_counts[u];
+            if (cu >= mc0 && cr > 0U) { nz_u.push_back(cu); nz_r.push_back(cr); sum_u += cu; sum_r += cr; }
+        }
+        if (nz_r.size() < 16U) { out.n_nz = static_cast<uint32_t>(nz_r.size()); return out; }
+        std::sort(nz_u.begin(), nz_u.end());
+    }
+    const size_t n = nz_r.size();
+    out.n_nz = static_cast<uint32_t>(n);
+    std::sort(nz_r.begin(), nz_r.end());
+    const size_t lo = n / 4, hi = n - lo;
+    uint64_t su_q = 0, sr_q = 0;
+    for (size_t i = lo; i < hi; ++i) { su_q += nz_u[i]; sr_q += nz_r[i]; }
+    const double iqm_u = static_cast<double>(su_q) / static_cast<double>(hi - lo);
+    const double iqm_r = static_cast<double>(sr_q) / static_cast<double>(hi - lo);
+    if (iqm_u <= 1.0 || iqm_r <= 0.0) return out;
+    const double p_full = (iqm_u >= 40.0) ? 1.0 : std::exp(-static_cast<double>(n_slots) * std::exp(-iqm_u));
+    const double dup = (sum_u > 0ULL && sum_r > sum_u) ? (static_cast<double>(sum_r) / static_cast<double>(sum_u)) : 1.0;
+    constexpr double IQR_TO_SD = 1.3489795003921634; // exact 2 * Phi^{-1}(0.75)
+    const uint32_t q75_u = nz_u[(3 * n) / 4];
+    const uint32_t q75_r = nz_r[(3 * n) / 4];
+    const double iqr_r = static_cast<double>(q75_r - nz_r[n / 4]);
+    // Exclude high-copy repeat/rDNA slots strictly above BOTH the Poisson(q75_u) Bonferroni upper
+    // tail and the Gaussian-IQR Bonferroni upper tail (keeps bimodal 2-strain upper modes & GC skew
+    // intact while removing multi-copy repeats). Zero new constants: reuses tail_alpha / n_slots.
+    const double alpha_u = std::max(1e-12, tail_alpha);
+    const double log_thr = std::log(alpha_u / static_cast<double>(n_slots));
+    const double z_bonf = std::sqrt(-2.0 * log_thr);
+    const double r_hi_gauss = static_cast<double>(q75_r) + z_bonf * (iqr_r / IQR_TO_SD);
+    uint64_t sum_r_clean = 0;
+    uint32_t n_hi = 0;
+    const double lam_q75 = std::max(1.0, static_cast<double>(q75_u));
+    for (size_t i = 0; i < n; ++i) {
+        const uint32_t cr = nz_r[i];
+        // Note: nz_u and nz_r are sorted independently; test cr against r_hi_gauss & Pois(q75_u * dup).
+        if (static_cast<double>(cr) > r_hi_gauss && log_poisson_sf(cr, lam_q75 * dup) < log_thr) {
+            ++n_hi;
+        } else {
+            sum_r_clean += cr;
+        }
+    }
+    const uint32_t denom_slots = (n_slots > n_hi) ? (n_slots - n_hi) : 1U;
+    out.mean_all = static_cast<double>(sum_r_clean) / static_cast<double>(denom_slots);
+    const double sig = std::max(iqr_r / IQR_TO_SD, std::sqrt(std::max(1.0, iqm_r * dup)));
+    out.cov = iqm_r;
+    out.det = p_full;
+    out.se_log = sig / (std::sqrt(static_cast<double>(n)) * iqm_r);
+    return out;
+}
+
 struct AniDual {
     double ani = 0.5;
     double ani_hi = 0.5;
@@ -393,7 +733,7 @@ struct AniDual {
 //      max(1, raw/uniq) for PCR-dup invariance) and one-sided Wilson upper bound (z = 1.6448536).
 //  (2) Whole-genome 16-block genomic jackknife doubly-truncated Poisson (DTP) containment ANI.
 //      Starting from T = max(2, median_nz), advances T upward until the remaining upper tail
-//      c > T significantly exceeds the fitted Poisson expectation (one-sided poisson_sf < tail_alpha),
+//      c > T significantly exceeds the right-censored ZTP expectation (dtp_tail_log_glrt, 0.5*erfc(sqrt(g)) < tail_alpha),
 //      separating single-copy bulk (1 <= c <= T) from high-copy repeats/hotspots (c > T) without
 //      clamping bias, floored by exact DTP Fisher-information variance and Student-t_{0.95, 15}.
 inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
@@ -402,7 +742,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                                  double fallback_n, double fallback_e, double fallback_chains,
                                  const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
                                  double eps_eff, int k_mer, double z = 1.6448536269514722,
-                                 double tail_alpha = 0.01) {
+                                 double tail_alpha = 0.01, uint32_t sk_len = UINT32_MAX, uint64_t sum_nd = 0) {
     AniDual out;
     const double kd = static_cast<double>(k_mer);
     const double eps = std::clamp(eps_eff, 0.0, 0.25);
@@ -430,11 +770,12 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
         const double var_sand = (n_frags >= 2)
             ? (static_cast<double>(n_frags) / static_cast<double>(n_frags - 1)) * rss / (se * se)
             : 0.0;
-        const double var_bin = p_hat * (1.0 - p_hat) / se;
+        const double n_tr = (sum_nd > 0ULL) ? static_cast<double>(sum_nd) : se;
+        const double var_bin = p_hat * (1.0 - p_hat) / n_tr;
         const double var_p = std::max(var_sand, var_bin) * dfac;
         const double n_eff = (p_hat > 0.0 && p_hat < 1.0 && var_p > 0.0)
-            ? std::clamp(p_hat * (1.0 - p_hat) / var_p, 1.0, se)
-            : std::max(1.0, se / dfac);
+            ? std::clamp(p_hat * (1.0 - p_hat) / var_p, 1.0, n_tr)
+            : std::max(1.0, n_tr / dfac);
         const double p_hi = std::min(1.0, (p_hat + z2 / (2.0 * n_eff) + z * std::sqrt((p_hat * (1.0 - p_hat) + z2 / (4.0 * n_eff)) / n_eff)) / (1.0 + z2 / n_eff));
         out.ani_ooa = std::clamp(std::pow(std::max(1e-6, p_hat), 1.0 / kd) / denom_err, 0.5, 1.0);
         out.ani_ooa_hi = std::clamp(std::pow(std::max(1e-6, p_hi), 1.0 / kd) / denom_err, 0.5, 1.0);
@@ -447,7 +788,8 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
         std::vector<uint32_t> nz;
         nz.reserve(std::min<uint32_t>(sk_size, 4096U));
         uint32_t cmax = 0;
-        for (uint32_t u = 0; u < sk_size; ++u) {
+        const uint32_t arr_len = (sk_len == UINT32_MAX) ? sk_size : sk_len;
+        for (uint32_t u = 0; u < arr_len; ++u) {
             uint32_t c = sk_hits[u];
             if (c > 0) {
                 nz.push_back(c);
@@ -458,6 +800,17 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
         if (tot_nz >= static_cast<uint32_t>(J) && cmax >= 2U) {
             std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
             uint32_t med = nz[nz.size() / 2];
+            const uint32_t min_c = error_slot_min_count(med, sk_size, eps, tail_alpha);
+            if (min_c > 1U) {
+                nz.erase(std::remove_if(nz.begin(), nz.end(), [&](uint32_t v) { return v < min_c; }), nz.end());
+                if (nz.size() < static_cast<size_t>(J)) {
+                    // Too few non-error slots remain for jackknife; skip to OOA alone.
+                    cmax = 0U;
+                } else {
+                    std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
+                    med = nz[nz.size() / 2];
+                }
+            }
             uint32_t H = std::min<uint32_t>(cmax, 4096U);
             uint32_t T = std::min<uint32_t>(H, std::max<uint32_t>(2U, med));
             if (med < 40U) {
@@ -474,26 +827,9 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                 while (T < H) {
                     uint32_t obs_gt = tot_nz - cum_n;
                     if (obs_gt == 0U) break;
-                    if (cum_n >= 8U && cum_s > cum_n && cum_s < static_cast<uint64_t>(cum_n) * T) {
-                        double r_t = static_cast<double>(cum_s) / static_cast<double>(cum_n);
-                        double lam_t = solve_dtp_lambda(r_t, T);
-                        if (std::isfinite(lam_t) && lam_t > 1e-9) {
-                            double mt = 0.0, vt = 0.0, p_in = 0.0, p_gt = 0.0;
-                            dtp_moments(lam_t, T, mt, vt, p_in, p_gt);
-                            if (p_in > 1e-12 && vt > 1e-12) {
-                                // Account for Fisher-information uncertainty in log(lam_t) via one-sided upper bound
-                                // so mild sampling error in lam_t never prematurely truncates a pure Poisson bulk.
-                                double se_log_lam = 1.0 / std::sqrt(static_cast<double>(cum_n) * vt);
-                                constexpr double Z_99 = 2.3263478740408408; // exact one-sided Phi^{-1}(1 - 0.01)
-                                double lam_hi = lam_t * std::exp(std::min(4.0, Z_99 * se_log_lam));
-                                double mth = 0.0, vth = 0.0, p_in_h = 0.0, p_gt_h = 0.0;
-                                dtp_moments(lam_hi, T, mth, vth, p_in_h, p_gt_h);
-                                if (p_in_h > 1e-12) {
-                                    double exp_gt = static_cast<double>(cum_n) * p_gt_h / p_in_h;
-                                    if (poisson_sf(obs_gt, exp_gt) < tail_alpha) break;
-                                }
-                            }
-                        }
+                    if (cum_n >= DTP_MIN_BULK_BINS && cum_s < static_cast<uint64_t>(cum_n) * static_cast<uint64_t>(T)) {
+                        double g_tail = dtp_tail_log_glrt(cum_n, cum_s, obs_gt, T);
+                        if (0.5 * std::erfc(std::sqrt(g_tail)) < tail_alpha) break;
                     }
                     ++T;
                     cum_n += hist[T];
@@ -506,9 +842,9 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
             uint32_t tot_in_n = 0;
             uint64_t tot_in_s = 0;
             uint32_t tot_hi_n = 0;
-            for (uint32_t u = 0; u < sk_size; ++u) {
+            for (uint32_t u = 0; u < arr_len; ++u) {
                 uint32_t c = sk_hits[u];
-                if (c == 0) continue;
+                if (c < min_c) continue;
                 uint8_t b = sk_blk[u] & 15U;
                 if (c <= T) {
                     blk_in_n[b] += 1;
@@ -559,7 +895,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
             double s_bulk_f = 0.0, lam_f = 0.0, mt_f = 1.0, vt_f = 0.0, pin_f = 1.0;
             double a_full = eval_ani(tot_in_n, tot_in_s, tot_hi_n, static_cast<double>(sk_size),
                                      ok_full, s_bulk_f, lam_f, mt_f, vt_f, pin_f);
-            if (ok_full) {
+            if (ok_full && cmax >= 2U) {
                 double aj[J];
                 double mean_aj = 0.0;
                 const double m_loo = static_cast<double>(sk_size) * (static_cast<double>(J - 1) / static_cast<double>(J));
@@ -619,6 +955,42 @@ struct AniEstimate {
 };
 
 
+namespace ge_detail {
+inline void elim_scalar(double* __restrict__ A, size_t stride, size_t n, size_t col, double invp) noexcept {
+    const double* __restrict__ Ac = A + col * stride;
+    for (size_t r = col + 1; r < n; ++r) {
+        double* __restrict__ Ar = A + r * stride;
+        double fac = Ar[col] * invp;
+        if (fac == 0.0) continue;
+        for (size_t c2 = col + 1; c2 <= n; ++c2) Ar[c2] -= fac * Ac[c2];
+    }
+}
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+__attribute__((noinline, target("avx2,no-fma")))
+inline void elim_avx2(double* __restrict__ A, size_t stride, size_t n, size_t col, double invp) noexcept {
+    const double* __restrict__ Ac = A + col * stride;
+    for (size_t r = col + 1; r < n; ++r) {
+        double* __restrict__ Ar = A + r * stride;
+        double fac = Ar[col] * invp;
+        if (fac == 0.0) continue;
+        for (size_t c2 = col + 1; c2 <= n; ++c2) Ar[c2] -= fac * Ac[c2];
+    }
+}
+inline int detect_isa() noexcept {
+    __builtin_cpu_init();
+    if (__builtin_cpu_supports("avx2")) return 1;
+    return 0;
+}
+#endif
+inline void elim_rows(double* A, size_t stride, size_t n, size_t col, double invp) noexcept {
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    static const int isa = detect_isa();
+    if (isa == 1) { elim_avx2(A, stride, n, col, invp); return; }
+#endif
+    elim_scalar(A, stride, n, col, invp);
+}
+} // namespace ge_detail
+
 // Equivalence class for exact deterministic EM.
 struct EquivClass {
     std::vector<std::pair<uint32_t, uint8_t>> members; // sorted by entity_id; q_dll in [0..48] (step 0.25)
@@ -649,13 +1021,17 @@ struct EmResult {
 // Stops strictly when the exact KKT optimality gap kkt_gap = max_a (g_a - 1) < tol,
 // which guarantees both max_a |EM(theta)_a - theta_a| <= kkt_gap < tol and the rigorous
 // concave duality bound L(theta*) - L(theta) <= N * kkt_gap.
-inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entities,
-                          int max_iter = 2000, double tol = 1e-8) {
+// Templated core accepting any sorted EC stream via for_each_ec(fn) where fn takes
+// (const uint32_t* packed_members, size_t len, uint64_t count, uint64_t bases)
+// with packed_members[i] == (entity_id << 8) | q_dll. Exact same arithmetic as run_ec_em.
+template <typename ForEachEc>
+inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t n_entities,
+                                 int max_iter = 2000, double tol = 1e-8) {
     EmResult res;
     res.est_reads.assign(n_entities, 0.0);
     res.est_bases.assign(n_entities, 0.0);
     res.max_iterations = max_iter;
-    if (ecs.empty() || n_entities == 0) return res;
+    if (n_ecs == 0 || n_entities == 0) return res;
 
     double w_lut[64];
     for (int i = 0; i < 64; ++i) w_lut[i] = std::exp(-0.25 * static_cast<double>(i));
@@ -665,18 +1041,18 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
     uint64_t total_reads = 0;
     size_t nnz = 0;
     size_t n_multi = 0;
-    for (const auto& ec : ecs) {
-        if (ec.count == 0 || ec.members.empty()) continue;
-        total_reads += ec.count;
-        if (ec.members.size() >= 2) {
+    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) noexcept {
+        if (count == 0 || len == 0) return;
+        total_reads += count;
+        if (len >= 2) {
             ++n_multi;
-            nnz += ec.members.size();
+            nnz += len;
         }
-        for (const auto& [eid, qd] : ec.members) {
+        for (size_t i = 0; i < len; ++i) {
+            uint32_t eid = mem[i] >> 8;
             if (eid < n_entities) is_act[eid] = 1;
-            (void)qd;
         }
-    }
+    });
     if (total_reads == 0) return res;
 
     std::vector<uint32_t> act_ids;
@@ -694,7 +1070,7 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
     if (na == 1) {
         uint32_t g0 = act_ids[0];
         uint64_t tb = 0;
-        for (const auto& ec : ecs) tb += ec.bases;
+        for_each_ec([&](const uint32_t*, size_t, uint64_t, uint64_t bases) noexcept { tb += bases; });
         res.est_reads[g0] = tot_d;
         res.est_bases[g0] = static_cast<double>(tb);
         res.iterations = 1;
@@ -715,22 +1091,22 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
     wt.reserve(nnz);
     cnt.reserve(n_multi);
     off.push_back(0U);
-    for (const auto& ec : ecs) {
-        if (ec.count == 0 || ec.members.empty()) continue;
-        double rc = static_cast<double>(ec.count);
-        if (ec.members.size() == 1) {
-            uint32_t a = g2a[ec.members[0].first];
+    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) {
+        if (count == 0 || len == 0) return;
+        double rc = static_cast<double>(count);
+        if (len == 1) {
+            uint32_t a = g2a[mem[0] >> 8];
             sc_by_a[a] += rc;
-            slw_by_a[a] += rc * (-0.25 * static_cast<double>(ec.members[0].second));
-            continue;
+            slw_by_a[a] += rc * (-0.25 * static_cast<double>(mem[0] & 0xFFU));
+            return;
         }
         cnt.push_back(rc);
-        for (const auto& [eid, qd] : ec.members) {
-            aid.push_back(g2a[eid]);
-            wt.push_back(w_lut[qd]);
+        for (size_t i = 0; i < len; ++i) {
+            aid.push_back(g2a[mem[i] >> 8]);
+            wt.push_back(w_lut[mem[i] & 0xFFU]);
         }
         off.push_back(static_cast<uint32_t>(aid.size()));
-    }
+    });
     std::vector<uint32_t> single_a;
     std::vector<double> single_c;
     double single_lw_const = 0.0;
@@ -1008,14 +1384,8 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
                                 double* Ap = A.data() + piv * stride;
                                 for (size_t c2 = col; c2 <= n; ++c2) std::swap(Ac[c2], Ap[c2]);
                             }
-                            const double* Ac = A.data() + col * stride;
-                            const double invp = 1.0 / Ac[col];
-                            for (size_t r = col + 1; r < n; ++r) {
-                                double* Ar = A.data() + r * stride;
-                                double fac = Ar[col] * invp;
-                                if (fac == 0.0) continue;
-                                for (size_t c2 = col + 1; c2 <= n; ++c2) Ar[c2] -= fac * Ac[c2];
-                            }
+                            const double invp = 1.0 / A[col * stride + col];
+                            ge_detail::elim_rows(A.data(), stride, n, col, invp);
                         }
                         if (!piv_ok) {
                             if (++ridge_bumps > 6) break;
@@ -1192,29 +1562,44 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
     res.converged = (kkt < kkt_tol);
 
     // Final E-step for exact expected reads & bases.
-    for (const auto& ec : ecs) {
-        if (ec.count == 0 || ec.members.empty()) continue;
-        if (ec.members.size() == 1) {
-            uint32_t eid = ec.members[0].first;
-            res.est_reads[eid] += static_cast<double>(ec.count);
-            res.est_bases[eid] += static_cast<double>(ec.bases);
-            continue;
+    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t bases) noexcept {
+        if (count == 0 || len == 0) return;
+        if (len == 1) {
+            uint32_t eid = mem[0] >> 8;
+            res.est_reads[eid] += static_cast<double>(count);
+            res.est_bases[eid] += static_cast<double>(bases);
+            return;
         }
         double denom = 0.0;
-        for (const auto& [eid, qd] : ec.members) {
-            denom += theta[g2a[eid]] * w_lut[qd];
+        for (size_t i = 0; i < len; ++i) {
+            denom += theta[g2a[mem[i] >> 8]] * w_lut[mem[i] & 0xFFU];
         }
-        if (denom <= 0.0) continue;
+        if (denom <= 0.0) return;
         double inv_d = 1.0 / denom;
-        double rc = static_cast<double>(ec.count);
-        double bc = static_cast<double>(ec.bases);
-        for (const auto& [eid, qd] : ec.members) {
-            double post = theta[g2a[eid]] * w_lut[qd] * inv_d;
+        double rc = static_cast<double>(count);
+        double bc = static_cast<double>(bases);
+        for (size_t i = 0; i < len; ++i) {
+            uint32_t eid = mem[i] >> 8;
+            double post = theta[g2a[eid]] * w_lut[mem[i] & 0xFFU] * inv_d;
             res.est_reads[eid] += post * rc;
             res.est_bases[eid] += post * bc;
         }
-    }
+    });
     return res;
+}
+
+inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entities,
+                          int max_iter = 2000, double tol = 1e-8) {
+    std::vector<uint32_t> tmp;
+    return run_ec_em_stream([&](auto&& fn) {
+        for (const auto& ec : ecs) {
+            tmp.resize(ec.members.size());
+            for (size_t i = 0; i < ec.members.size(); ++i) {
+                tmp[i] = (ec.members[i].first << 8) | ec.members[i].second;
+            }
+            fn(tmp.data(), tmp.size(), ec.count, ec.bases);
+        }
+    }, ecs.size(), n_entities, max_iter, tol);
 }
 
 } // namespace litd

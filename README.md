@@ -7,11 +7,13 @@ LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads
 
 ## Known issues (0.3.0)
 
+- **Species calls below 0.90 identity on unseen data (measured on 0.3.0):** Across 36 unseen runs in the sealed evaluation, v0.3.0 reported **6 species calls at estimated identity 0.549 to 0.731** (each from low read counts) in **3 of 36 runs**. A call that far below species-level identity is a false call and shows the upper-bound ANI gate flaw from 0.2.0 is not yet eliminated.
+- **Error-rate collapse on a noisy synthetic community (measured on 0.3.0):** On a noisy, error-prone synthetic community, the error-rate estimate collapses to 0.000100 and no species are recovered (0.000 F1, ascending taxa to higher ranks), while k-mer and sketch baselines still recover species.
 - **CRITICAL CLINICAL REGRESSION vs. 0.2.0 — Depth-band ANI collapse (~60 to 720 reads):** A species genuinely present at roughly 60 to 720 reads can be dropped even when called at lower depth. On the 10M-host *K. pneumoniae* (taxid 573) titration, v0.3.0 calls it at 10 and 25 pairs (ANI 1.000) but drops it at 100 pairs (96.4 est reads, q = 1.64e-269, uniformity 0.982; `estimated_ani` collapses to **0.85977**; independently reproduced at 100 bleed pairs with 94 est reads, ANI 0.855, recovering at 489+ reads). On `cami2_patmg_clinical`, called species fall from **18 (v0.2.0) to 8 (v0.3.0)** with identical estimated reads as 8 taxa (61–721 reads: *P. edaphica*, *M. nivoides*, *S. epidermidis*, *Aquirufa*, *S. aerolata*, *S. maltophilia*, *S. mutans*, *S. oralis*) collapse from 0.939–1.000 ANI in 0.2.0 to 0.765–0.860 ANI in 0.3.0 (plus 3 dropped by q-value 0.027–0.042).
 - **CRITICAL CLINICAL SAFETY REGRESSION vs. 0.2.0 — False sister-species call when a close relative is absent:** When commensal *Neisseria lactamica* (ERR026502) is held out of the database, v0.3.0 falsely calls meningitis pathogen ***Neisseria meningitidis*** (taxid 487, **232,642 est reads, ANI 0.951**), raising same-genus leave-species-out (LSO) sister false positives from **2 of 8 (v0.2.0) to 3 of 8 (v0.3.0)** (the other two are *K. variicola* → *K. pneumoniae* at 784,208 est reads, ANI 0.954, and *S. mitis* → *S. parapneumoniae* at 128,814 est reads, ANI 0.954).
 - **EM abundance step does not converge on 22 of 51 comparable runs (persists from 0.2.0):** `em_converged = False` (hitting `em_max_iterations = 2000`) on **22 of 51 (43.1%)** like-for-like runs (22 of 53 including 2 extra converged nulls), with KKT gaps up to 3.08e-4 on CAMI II Strain Madness (and 5.46e-8 to 1.65e-5 on CAMI II Marine, 3/3 HMP Toy sites, Zymo D6331 Illumina on both DBs, 3/8 LSO isolates, and 2 of 12 NTC runs).
 - **Large-database query RAM and complex short-read speed (persists from 0.2.0):** While index builds remain fast and compact (8,522 genomes: 871.1 s, 5.38 GiB build RSS), querying mmaps the full index, using **45.8–47.1 GiB** RSS on the 8,522-genome database in v0.3.0 (46.4–49.4 GiB in v0.2.0; vs. Sylph 1.51–2.75 GiB) and running **18.0× to 89.5× slower** than Sylph on complex short-read communities (Zymo D6331 Illumina: 929.0 s vs. 51.6 s; CAMI II Strain Madness s0: 1,240.8 s vs. 13.9 s).
-- *(Fixed in 0.3.0: the low-ANI eukaryotic false call `Rhizophagus irregularis` on `lso_s_epidermidis` is resolved — 0 calls with ANI < 0.90 across all 8 LSO isolates.)*
+- *(Partially fixed in 0.3.0: `Rhizophagus irregularis` on `lso_s_epidermidis` no longer triggers across the 8 open LSO isolates, but 6 low-ANI calls at 0.549–0.731 recur on unseen sealed data as noted above.)*
 
 - **Reverse-complement asymmetry (full reference FASTA):** Single-end read reverse complement (*SRR172902*, 6.56M reads; 0 of 24 species differ across all 4 TSVs) and paired-end mate swap are byte-identical. Under full reference-FASTA reverse complement (*Zymo D6300*, 8.79M PE, 30 genomes + 9,866 AMR CDS), 0 of 9 species differ (max abundance diff 7.5e-5, max ANI diff 1e-5), while 2 of 140 AMR calls differ (140 vs. 138).
 
@@ -109,6 +111,18 @@ Evaluated on two pure-RefSeq databases (`bb_clinical_2500`: 2,506 genomes; `bb_r
 
 
 Paired warm-cache CPU runs used 16 threads on a 32-core, 128 GiB RAM x86_64 Linux host (binary SHA-256 `f35d5c1543862c76a0fff41949154d402331c0377248ad291ff2737ac60ce577`). LITTORAL and Kraken2 include GRCh38 + T2T-CHM13v2.0 (6.22 Gb); Sylph, Bracken, and Metabuli are microbe-only. Every value comes from `benchmarks/numbers.json`.
+
+
+### Independent Sealed Evaluation (v0.3.0, Aggregate-Only)
+
+Strictly aggregate results on the sealed benchmark suite (measured on `littoral==0.3.0`; zero dataset identifiers listed; paired taxonomic aggregate mixes species F1 on 7 datasets and family F1 on 3 datasets lacking species truth; `tie_tol = 0.01`):
+
+- **Matched-DB vs. Sylph (2,506-genome DB, n = 10):** 3 wins, 4 ties, 3 losses (mean F1 0.4759 vs. 0.4878, delta −0.0118, 95% CI −0.1092 to +0.1057).
+- **Matched-DB vs. Sylph (8,522-genome DB, n = 7):** 3 wins, 2 ties, 2 losses (mean F1 0.5610 vs. 0.5025, delta +0.0585, 95% CI −0.0541 to +0.2258).
+- **Matched-DB vs. Kraken2 c = 0.1 (2,506-genome DB, n = 10, host taxid excluded):** 7 wins, 0 ties, 3 losses (mean F1 0.4759 vs. 0.3657, delta +0.1103, 95% CI −0.0832 to +0.3087).
+- **Cross-DB marker-gene profilers (8,522-genome DB, n = 5):** 0 wins, 0 ties, 5 losses vs. MetaPhlAn4 (mean F1 0.5854 vs. 0.7338, delta −0.1484, 95% CI −0.2063 to −0.0871) and 0 wins, 1 tie, 4 losses vs. mOTUs3 (0.5854 vs. 0.6681, delta −0.0827, 95% CI −0.1501 to −0.0297).
+- **Solver convergence & speed:** EM failed to converge (hitting max 2,000 iterations) on **17 of 35 checked runs (48.6%)**; complex-community queries on the 8,522-genome index ran **9.6× to 45.0× slower** than Sylph. Read-level AMR (n = 4 isolates) trailed KMA on 3 of 4 for exact-allele F1 (0.6538 vs. 0.6705; family F1 0.7838 vs. 0.7973, 1W/1T/2L).
+- **High-background spike-in & controls:** On a 99.9%-background spike-in, LITTORAL 0.3.0 recovered 2 of 2 targets with 0 non-background FPs in 7.06 s (vs. Sylph 2/2 in 9.51 s, Kraken2 2/2 with 1 microbial FP in 32.83 s; 0 false calls on unspiked control). Targeted-gene rejection on 3 reclassified controls was 2/3 zero-call (Sylph 3/3, Kraken2 0/3).
 
 ### Single-Shot Blind Cohort (Added in v0.3.0)
 

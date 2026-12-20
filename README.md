@@ -1,12 +1,21 @@
 # LITTORAL
 
-**Low-RAM, zero-tuning clinical metagenomics profiler, pathogen detector, strain resolver, and AMR profiler.**
+**Zero-tuning clinical metagenomics profiler (low build RAM; see Known issues for 8,522-genome query RAM), pathogen detector, strain resolver, and AMR profiler.**
 
 LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads in one unified C++20/Python core. It pairs open-syncmer indexing and built-in human host depletion with collinear chaining, competitive EM reassignment, 1:1 decoy FDR (declared error rate 0.01), and dual ANI estimation.
 
+
+## Known issues (0.3.0)
+
+- **CRITICAL CLINICAL REGRESSION vs. 0.2.0 — Depth-band ANI collapse (~60 to 720 reads):** A species genuinely present at roughly 60 to 720 reads can be dropped even when called at lower depth. On the 10M-host *K. pneumoniae* (taxid 573) titration, v0.3.0 calls it at 10 and 25 pairs (ANI 1.000) but drops it at 100 pairs (96.4 est reads, q = 1.64e-269, uniformity 0.982; `estimated_ani` collapses to **0.85977**; independently reproduced at 100 bleed pairs with 94 est reads, ANI 0.855, recovering at 489+ reads). On `cami2_patmg_clinical`, called species fall from **18 (v0.2.0) to 8 (v0.3.0)** with identical estimated reads as 8 taxa (61–721 reads: *P. edaphica*, *M. nivoides*, *S. epidermidis*, *Aquirufa*, *S. aerolata*, *S. maltophilia*, *S. mutans*, *S. oralis*) collapse from 0.939–1.000 ANI in 0.2.0 to 0.765–0.860 ANI in 0.3.0 (plus 3 dropped by q-value 0.027–0.042).
+- **CRITICAL CLINICAL SAFETY REGRESSION vs. 0.2.0 — False sister-species call when a close relative is absent:** When commensal *Neisseria lactamica* (ERR026502) is held out of the database, v0.3.0 falsely calls meningitis pathogen ***Neisseria meningitidis*** (taxid 487, **232,642 est reads, ANI 0.951**), raising same-genus leave-species-out (LSO) sister false positives from **2 of 8 (v0.2.0) to 3 of 8 (v0.3.0)** (the other two are *K. variicola* → *K. pneumoniae* at 784,208 est reads, ANI 0.954, and *S. mitis* → *S. parapneumoniae* at 128,814 est reads, ANI 0.954).
+- **EM abundance step does not converge on 22 of 51 comparable runs (persists from 0.2.0):** `em_converged = False` (hitting `em_max_iterations = 2000`) on **22 of 51 (43.1%)** like-for-like runs (22 of 53 including 2 extra converged nulls), with KKT gaps up to 3.08e-4 on CAMI II Strain Madness (and 5.46e-8 to 1.65e-5 on CAMI II Marine, 3/3 HMP Toy sites, Zymo D6331 Illumina on both DBs, 3/8 LSO isolates, and 2 of 12 NTC runs).
+- **Large-database query RAM and complex short-read speed (persists from 0.2.0):** While index builds remain fast and compact (8,522 genomes: 871.1 s, 5.38 GiB build RSS), querying mmaps the full index, using **45.8–47.1 GiB** RSS on the 8,522-genome database in v0.3.0 (46.4–49.4 GiB in v0.2.0; vs. Sylph 1.51–2.75 GiB) and running **18.0× to 89.5× slower** than Sylph on complex short-read communities (Zymo D6331 Illumina: 929.0 s vs. 51.6 s; CAMI II Strain Madness s0: 1,240.8 s vs. 13.9 s).
+- *(Fixed in 0.3.0: the low-ANI eukaryotic false call `Rhizophagus irregularis` on `lso_s_epidermidis` is resolved — 0 calls with ANI < 0.90 across all 8 LSO isolates.)*
+
 ## Highlights
 
-- **Zero dataset-specific tuning:** Only I/O paths, thread count, and optional output flags are exposed; unknown threshold flags exit with code 2. The declared FDR level is 0.01 (0 false species on all nulls).
+- **Zero dataset-specific tuning:** Only I/O paths, thread count, and optional output flags are exposed; unknown threshold flags exit with code 2. The declared FDR level is 0.01 (0 false species on synthetic/hostile/structureless nulls; see Known issues for 3/8 LSO sister-species calls).
 - **2.2x–9.8x faster index builds:** Streaming 4 MiB host Bloom construction builds 30-, 305-, and 1,005-genome indexes (+6.22 Gb host, 9,866 AMR genes) in 10.2 s, 23.7 s, and 82.1 s (paired warm-cache v0.2.0: 99.7 s, 116.4 s, 178.0 s).
 - **Byte-identical indexes:** `FORMAT_VERSION = 2` `.lit` files match v0.2.0 byte-for-byte with zero extra disk space and comparable peak build memory (within 103 MB).
 - **Faster queries, up to 681 MB lower RAM:** Zero-copy FASTQ arenas, decoupled gzip inflate, flat-arena EC tables, and early table release make v0.3.0 faster with 1–681 MB lower RSS across all 16 paired warm-cache runs (5 drop 400+ MB).
@@ -75,7 +84,7 @@ print(summary["n_called_species"], summary["em_kkt_gap"])
 
 1. **Nested open syncmers:** Canonical, RC-invariant open syncmers (k = 23, s = 15, t = 4, w = 9) extracted via a branchless 9-register shift register fused with low-complexity screening (rate 1/9 under 500 kb and AMR, 1/18 above).
 2. **Host masking and 1:1 decoys:** A cache-line-blocked host Bloom filter (up to 512 MiB), built in 4 MiB overlapping chunks with prefetched atomic batches, masks host syncmers. Every target contig emits GC-matched reversed decoys.
-3. **Collinear chaining and exact EM:** Bounded-bandwidth integer DP chains anchors with extrapolated 5'/3' coordinates (16 bp quantized), canonical tie-breakers, and single-anchor inline traceback. Active-set SQP solves EM to KKT gap below 1e-8.
+3. **Collinear chaining and exact EM:** Bounded-bandwidth integer DP chains anchors with extrapolated 5'/3' coordinates (16 bp quantized), canonical tie-breakers, and single-anchor inline traceback. Active-set SQP targets KKT gap 1e-8 (hits the 2,000-iteration cap without converging on 22 of 51 comparable runs in the independent benchmark; see Known issues).
 4. **Adaptive dyadic sketch and dual ANI:** Deferred events go to the highest-EM species, masking shared keys against outrankers in an order-invariant dyadic sketch (up to 16,384 hashes, halving to 4,096 at depth).
    Dual ANI takes the tighter 95% bound of symmetric out-of-anchor survival (exact distinct trials, k-mer overlap check) and forward-search DTP containment with no-switch dual-Bonferroni error-slot filtering.
 5. **Occupancy and abundance:** Presence requires Lander–Waterman uniformity, Stevens circular-span coverage, strictly monotone log10 BF at least 3.0, and combined BH/decoy q at most 0.01.
@@ -84,6 +93,18 @@ print(summary["n_called_species"], summary["em_kkt_gap"])
 See `METHOD.md` for equations, `CLAIM.md` for contracts, forensics, and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full literal census and 0.5x/2x sweep.
 
 ## Benchmarks
+
+### Independent Open Benchmark (v0.3.0 beside v0.2.0, Audited)
+
+Evaluated on two pure-RefSeq databases (`bb_clinical_2500`: 2,506 genomes; `bb_refseq_8500`: 8,522 genomes + GRCh38/CHM13v2.0 = 43.12 Gb) with zero CAMI II simulation source FASTAs (12–16 CPU threads; `MetaPhlAn4` and `mOTUs3` are cross-database comparisons):
+
+- **Wins — Host-dominated speed & ultra-low-depth clinical sensitivity:** On 10M pure human HG001 pairs, v0.3.0 runs in **8.46 s** (1.78× faster than v0.2.0 15.03 s; 2.58× faster than Sylph 21.9 s; Kraken2 30.5 s; 0 algorithmic FPs). At 10 and 25 pairs per 10M real human pairs (1e-6), v0.3.0 detects 4/4 multi-kingdom pathogens (bacteria + fungus + CMV) in **6.8–8.8 s** (v0.2.0: 11.24 s at 10 pairs) with 0 non-background FPs vs. Sylph 0/4 and Kraken2 c=0.1 0/4 at >= 10 reads (3/4 at >= 3 reads, 1 FP); however, at 100 pairs v0.3.0 drops to **3/4** (missing *K. pneumoniae* due to the depth-band regression above; v0.2.0 and Kraken2 c=0.1 detect 4/4).
+- **Wins — Synthetic, hostile, and structureless nulls:** **0 of 13** false calls in v0.3.0 across random DNA, reversed/dinucleotide-shuffled DNA, empty/homopolymer FASTQs, fungal ITS2 & ONT 16S amplicons, and 3 constant-density sizes (100k, 1M, 2M) on the 48.8 GB database (100% byte-exact determinism preserved).
+- **Matched-DB vs. Sylph & Kraken2:** Beats Sylph on noisy PacBio CLR CAMI II Marine (v0.3.0 F1 0.710, v0.2.0 0.717 vs. Sylph 0.115; Kraken2 0.000) and ties/leads on Zymo D6300 ONT (1.000 in both v0.2.0 and v0.3.0) and D6331 (v0.3.0 8500-DB: Illumina F1 **0.875** vs. v0.2.0 0.903 and Sylph 0.867; HiFi F1 **0.903** vs. v0.2.0 0.938 and Sylph 0.867). Trails on Zymo D6310 Log PacBio (v0.3.0 F1 **0.333**, up from 0.182, vs. Sylph 0.462, Kraken2 0.583, Sourmash 0.706), ATCC MSA-1003 HiFi 8500 (0.950 in both v0.2.0 and v0.3.0 vs. Sylph 0.974; 2500-DB: 0.788 vs. v0.2.0 0.765), and *E. coli* 90:10 minor-strain recall (within-species F1 0.667 vs. Sylph 1.000).
+- **Losses — Cross-DB marker-gene profilers on complex short-read communities:** Trails `mOTUs3` and `MetaPhlAn4` on CAMI II Marine (mOTUs3 0.864–0.877, MetaPhlAn4 0.793–0.798 vs. LITTORAL-8500 v0.2.0 0.731–0.735) and CAMI II Strain Madness (MetaPhlAn4 0.632–0.649, mOTUs3 0.595–0.700 vs. v0.3.0 s0 **0.541**, v0.2.0 0.526–0.564), partly confounded by RefSeq-2026 vs. CAMI-2019 taxonomy vintage. On 12 sterile-water/reagent NTC blanks, raw calls rose from 124 (v0.2.0, 3/12 zero-call) to 137 (v0.3.0, 2/12 zero-call), underscoring paired-NTC subtraction.
+
+---
+
 
 Paired warm-cache CPU runs used 16 threads on a 32-core, 128 GiB RAM x86_64 Linux host (binary SHA-256 `f35d5c1543862c76a0fff41949154d402331c0377248ad291ff2737ac60ce577`). LITTORAL and Kraken2 include GRCh38 + T2T-CHM13v2.0 (6.22 Gb); Sylph, Bracken, and Metabuli are microbe-only. Every value comes from `benchmarks/numbers.json`.
 

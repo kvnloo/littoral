@@ -11,16 +11,16 @@
 ## 2. Trusted Computing Base & Verification
 - Standard C++20 compiler (`g++ >= 10` or `clang++ >= 12`), POSIX `mmap`/`pread`/`lstat`/`fsync`, `zlib` (or optional compile-time `zlib-ng`), and Python `>= 3.10` standard library (`dependencies = []`).
 - `_backend.py` checks a source SHA-256 `.digest` before reusing a bundled or cached binary, and fails cleanly if no compiler is present.
-- `littoral.reference` provides a plain executable Python twin for open syncmers, `splitmix64`, low-complexity filtering, Lander–Waterman occupancy moments, BH-FDR, and plain EM. `tests/` (41 tests across 7 files, 0 skips in CI; `test_sketch_threshold_key54.py` calls `pytest.skip` outside CI only if no compiler is present) verifies `open_syncmers` differentially against C++, `StrictLineReader` reuse, PIE `ET_DYN`, concatenated gzip roundtrips, EM `em_kkt_gap` and tie symmetry, large-support `na = 600` EM, corrupt index body exit `2`, symlinked-ancestor handling, `N = 600` and `300 + 300` (92%-ANI) sister-species collapse, byte-exact PE permutations, Stevens circular-span 20-kb island rejection, present-species with absent-congener retention, and `> 2,000,000`-event deep long-read compaction.
+- `littoral.reference` provides a plain executable Python twin for open syncmers, `splitmix64`, low-complexity filtering, Lander–Waterman occupancy moments, BH-FDR, and plain EM. `tests/` (44 tests across 8 files, 0 skips in CI; compiler-backed tests call `pytest.skip` outside CI only if no compiler is present) verifies `open_syncmers` differentially against C++, `StrictLineReader` reuse, PIE `ET_DYN`, concatenated gzip roundtrips, EM `em_kkt_gap` and tie symmetry, large-support `na = 600` EM, corrupt index body exit `2`, symlinked-ancestor handling, `N = 600` and `300 + 300` (92%-ANI) sister-species collapse, byte-exact PE permutations, Stevens circular-span 20-kb island rejection, present-species with absent-congener retention, and `> 2,000,000`-event deep long-read compaction.
 - All v0.3.0 benchmarks, held-out runs, depth ladders, and additional public runs share one single compiled binary SHA-256 (`f35d5c1543862c76a0fff41949154d402331c0377248ad291ff2737ac60ce577`), with `0` NaN/Inf literals in all emitted outputs and `55/55 non-blind` benchmarked runs converging with certified `em_kkt_gap < 1e-8` (max `9.175e-9`).
 
 ## 3. Explicit Non-Claims and Known Limitations
 - **Zero tuning knobs, not zero constants:** Fixed derived and empirical compile-time constants remain and are documented one-to-one in `METHOD.md` (including `0.40 / 0.25 / 0.10` occupancy ratios and `MAX_TOTAL_POSTINGS = 512`, retained after a systematic depth-aware `z_lw` sweep showed no single-CV `z_lw` matched both the `0.40` species-unique and `0.25` best-tier/strain floors without regressions).
 - **Held-out vs. additional public sets:** Zymo D6310 (`ERR2935805`) and ATCC MSA-1003 (`SRR8359173`) were held blind at the initial v0.1.0 lock, then informed v0.1.0 and v0.3.0 ANI/reassignment revisions; they are labeled "held-out" rather than "blind." Six additional public wet-lab datasets (ATCC MSA-1002 even, Zymo alt MiSeq, HMP Mock B even, Zymo ONT 16S amplicon, 6 Gu et al. 2021 ONT body-fluid runs, and 8 new Miller et al. 2019 CSF DNA runs) were locked read-only prior to v0.3.0 benchmarking.
 - **Low-depth real-isolate heterogeneity:** On subsampled disjoint depth ladders (30–100,000 pairs, 37 runs per isolate), *E. coli* K-12 is called `37/37`; excluding the verified SARS-CoV-2 carryover reads, *Salmonella enterica* (absent) triggers `4/37` and *Listeria innocua* (absent) triggers `14/37` (`0/22` at `>= 1,000` pairs (`0/17` at `>= 3,000`); unfiltered *L. innocua* including SARS-CoV-2 carryover is `32/37`).
-- **Multi-block hot-spot coverage and partial genomes:** Forward-search DTP removes downward clamping bias on localized high-copy repeats (lifting *S. cerevisiae* in ATCC MSA-1003 from `0.933` to `0.963`) and recovers mid-depth hotspots, while severe scattered multi-block hotspots can still demote a 100%-identical organism to genus at low depth (5 Mb genome, `2%` of 10 kb windows carrying `50%` of reads: `0/5` at `500–2,000` reads, `5/5` from `5,000`; `5%` carrying `60%`: `0/5` at `500–2,000`, `2/5` at `5,000`, `5/5` from `10,000`). Organisms whose observed-to-expected breadth ratio falls below `0.40` fail `occ_ok` and are reported at no rank; organisms passing `occ_ok` with species-unique breadth `< 0.307` (`0.95^23`) and DTP occupancy GLRT Wilks Bonferroni `p < ALPHA_FDR / ns` ascend to genus rank (note *K. pneumoniae* in `SRR12458774`, 801 estimated reads in 333/4,096 bins, `uniformity = 0.757`, 223 `minimap2` `map-ont` reads at `id >= 0.70`, ascends via `estimated_ani = 0.884` on the 16,384-hash dyadic sketch).
+- **Multi-block hot-spot coverage and partial genomes:** Forward-search DTP removes downward clamping bias on localized high-copy repeats (lifting *S. cerevisiae* in ATCC MSA-1003 from `0.933` to `0.965`) and recovers mid-depth hotspots, while severe scattered multi-block hotspots can still demote a 100%-identical organism to genus at low depth (5 Mb genome, `2%` of 10 kb windows carrying `50%` of reads: `0/5` at `500–2,000` reads, `5/5` from `5,000`; `5%` carrying `60%`: `0/5` at `500–2,000`, `2/5` at `5,000`, `5/5` from `10,000`). Organisms whose observed-to-expected breadth ratio falls below `0.40` fail `occ_ok` and are reported at no rank; organisms passing `occ_ok` with species-unique breadth `< 0.307` (`0.95^23`) and DTP occupancy GLRT Wilks Bonferroni `p < ALPHA_FDR / ns` ascend to genus rank.
 - **Marginal ANI bounds:** `min(ani_ooa_hi, ani_jack_hi)` is the minimum of two marginal one-sided 95% upper bounds, not a joint 95% simultaneous bound.
-- **Operational meaning of `q_value`:** The 1:1 reverse-decoy null models chance GC/repeat collisions, not homologous recombinant transfers or ultra-low-biomass unconfirmed clinical calls. On small databases (1–2 genomes), the finite-sample Poisson floor rises slightly above 3 reads (5–8 reads). Nominal `q <= 0.01` does not guarantee `<= 1%` real-world FDR: in Miller CSF v1, `5/158` calls had `< 3` confirming `minimap2` reads; in Miller CSF v2, `8/167` calls had `< 3` confirming reads; in Gu 2021 ONT body fluid, `1/5` (*C. acnes*, 3 reads) had `0` confirming `map-ont` reads (`id >= 0.70, blen >= 80, mq >= 5`).
+- **Operational meaning of `q_value`:** The 1:1 reverse-decoy null models chance GC/repeat collisions, not homologous recombinant transfers or ultra-low-biomass unconfirmed clinical calls. On small databases (1–2 genomes), the finite-sample Poisson floor rises slightly above 3 reads (5–8 reads). Nominal `q <= 0.01` does not guarantee `<= 1%` real-world FDR: in Miller CSF v1, `3/156` calls had `< 3` confirming `minimap2` reads; in Miller CSF v2, `8/168` calls had `< 3` confirming reads; in Gu 2021 ONT body fluid, `1/6` (*C. acnes*, 3 reads) had `0` confirming `map-ont` reads (`id >= 0.70, blen >= 80, mq >= 5`).
 - **Strain-resolution scope & collapse:** Multi-strain quantification was benchmarked on one *E. coli* pair (K-12 vs O157:H7) across 5 ratios; databases with `> 32` near-identical strains or keys exceeding 512 total postings (inside one species or across sister species, tested up to `N = 600` and `300 + 300`) preserve species-level detection. Whenever a key exceeds 512 total postings across the index, postings collapse to one representative per species; for any species where `>= 1%` of its expected single-genome key count (`rep_bp / 9` if `< 500 kb`, else `rep_bp / 18`) had `>= 2` postings collapsed on a `> 512`-posting key, the builder records `SPECIES_FLAG_CORE_COLLAPSED`, and profiling skips strain calling for that species (`strains.tsv` leaves member strains uncalled and `best_strain_id` is reported as `unresolved`).
 - **Linear-counting saturation, sketch-event memory & AMR EM:** The `65,536`-bit deduplication counter saturates near `~786,000` unique fragments per genome (abundances and containment ANI do not). `sketch_events` (and deferred multi-species `sketch_events_sh` / `bin_events_sh`) are unbounded in RAM (8–16 bytes per unique event, compacted with amortized doubling from `2,000,000` events; `< 10 MB` on short-read mocks, `~1.1 GB` peak RSS at `2,000x` long-read depth across 12 genomes). Build memory scales linearly with reference size at roughly `1/64` of uncompressed postings plus the host Bloom filter (`1.04 / 1.84 / 1.90 GB` across 30 / 305 / 1,005 genomes + GRCh38 + CHM13v2.0). AMR EM (`max_iter = 200`) convergence is not separately reported in `summary.json`.
 - **Suffix-only sketch masking & two-component recombinant background:** Because `FORMAT_VERSION = 2` stores 32-bit sketch suffixes without prefixes, `M_owned` masking is exact when `thresh_dom >= thresh_g` and slightly conservative when an outranking partner is much larger. Spiking 5–10% fixed-haplotype 97%-ANI *N. gonorrhoeae* into real *N. meningitidis* `DRR278079` at 5k–20k pairs can still be pulled below 0.95 by 10x-deeper recombinant tracts (recovering at 50k+2.5k, or at 4.8k+260 at 99% ANI).
@@ -31,10 +31,10 @@
 ## 4. Alignment Confirmation Definitions & Runtime Notes
 - **`minimap2` confirmation definition:** Short-read clinical CSF calls are checked with `minimap2 -x sr --secondary=no` against a concatenated reference containing the first indexed assembly of each called species in that sample (`>= 3` alignments with `alignment_block_len >= 40`, `MAPQ >= 10`, `matches / block_len >= 0.90`). Long-read Gu et al. 2021 ONT calls use `minimap2 -x map-ont --secondary=no` (`>= 3` alignments with `block_len >= 80`, `MAPQ >= 5`, `matches / block_len >= 0.70`). Mock extra-species receipts align against the concatenated first assembly of the extra called species alone.
 - **Peak RSS reporting:** On Linux, `summary.json["peak_rss_mb"]` reads `VmHWM` from `/proc/self/status` (immune to parent `fork()` RSS inflation), falling back to `getrusage(RUSAGE_SELF)` on non-Linux systems.
-- **Gu et al. 2021 `SRR12458774` *K. pneumoniae* (`573`):** With 18.5% ONT error and `466` unique reads across `333/4,096` bins, the adaptive 16,384-hash sketch now exceeds 16 hits and reports `estimated_ani = 0.884` (ascending *K. pneumoniae* to genus *Klebsiella* while *K. oxytoca* remains called at species rank).
+- **Gu et al. 2021 `SRR12458774` *K. pneumoniae* (`573`):** With the adaptive dyadic sketch removed in v0.3.1 (returning to the fixed 4,096-hash sketch), *K. pneumoniae* (`573`) is called at species rank again (`Gu 2021 ONT`: `5/6` confirmed).
 
-- **Constant-selection disclosure:** `TARGET_DYAD_SKETCH_SIZE = 16,384` (`4 * TARGET_SKETCH_SIZE`) was chosen during `v0.3.0` development using the `L. innocua` / `Salmonella` depth ladders, `ATCC MSA-1003`, and Miller 2019 CSF v1 (balancing low-depth sister suppression against clinical CSF recall). Accordingly, Miller CSF v1, Zymo D6310, and ATCC MSA-1003 are development-informed held-out sets; only the separate `v0.3.0` blind test set (evaluated strictly once after the Phase-A source lock) is truly untouched blind.
-- **Single-end fixed-length signature saturation:** Fragment deduplication hashes 16-bp quantized `(ext_start, ext_end)`. For single-end fixed-length reads (where `ext_end - ext_start = read_len`), distinct signatures saturate near `genome_bp / 16` (rather than `~786,000` for variable-insert PE reads); abundance estimation (`estimate_bulk_cov_sat`) estimates coverage from raw non-deduplicated sketch counts so 16-bp signature saturation does not bias `cov`.
+- **Constant-selection & cohort disclosure:** `TARGET_DYAD_SKETCH_SIZE` and `DYAD_SKETCH_BUDGET` were removed in v0.3.1 (`9` open constant-cliff rows remain after adding the restored discordant `(>=2,0)` OOA weight, plus `1` accepted declared error-rate level `ALPHA_FDR = 0.01`; see `C3_CONSTANT_AUDIT.md`). Miller CSF v1, Zymo D6310, and ATCC MSA-1003 are development-informed held-out sets.
+- **Single-end fixed-length signature saturation:** Fragment deduplication hashes 8-bp quantized `ref_start >> 3` and 16-bp quantized `(ref_end - ref_start) >> 4` (restored from v0.2.0 in v0.3.1). For single-end fixed-length reads, distinct signatures saturate near `genome_bp / 8` (rather than `~786,000` for variable-insert PE reads); abundance estimation (`estimate_bulk_cov_sat`) estimates coverage from raw non-deduplicated sketch counts so 16-bp signature saturation does not bias `cov`.
 - **Owned-sketch masking fallback:** When outranker masking leaves `< 16` owned observed sketch keys, the 16-block containment jackknife is skipped and `estimate_ani_dual` falls back to OOA ANI alone (matching `v0.2.0`; species with `> ~40` reads still fail occupancy/FDR checks when absent).
 - **Partially overlapping paired-end mates:** When mates partially overlap (e.g. insert `~220 bp` on `2x150 bp`), `mates_ov` uses the per-mate OOA branch while discordant single-mate pairs (`other_i < 0`) retain unconditioned misses, producing a conservative `-0.4` to `-0.8 pp` downward OOA shift (comparable to `v0.2.0`'s `-0.5` to `-1.0 pp`; no false-positive species inflation).
 
@@ -43,7 +43,7 @@
 - **Overlapping mates in abundance:** The documented partial-overlap OOA shift propagates into abundance through `p_ooa`: on a 3%-diverged strain at 60x, share error is `+2.01%` at insert 220 bp, `+0.89%` at 150 bp, and `+0.19%` at 350 bp (versus `-3.04%`, `-4.47%`, and `-1.52%` in `v0.2.0`); 1%-diverged or identical genomes remain within `0.1%`.
 - **Deep relative below the species boundary:** With a reference strain at 30x beside a 6%-diverged organism at 100x, the relative shares under a quarter of observed slots, so the upper-tail repeat trim removes `771 / 4,036` shared slots and the species reads `-29.5%` against the sum of both organisms (`-8.7%` in `v0.2.0`). At 5% divergence (`100x + 10x`), the error is `-4.5%` (`-6.4%` in `v0.2.0`).
 - **Error survival when the IQM floor is active:** When `bc.cov >= mean_all / p_ooa` (so the IQM floor is active, as for Zymo D6300/D6310 *L. monocytogenes*), sequencing-error survival is not divided out, leaving that species lower than error-corrected neighbors by the k-mer error loss (roughly `11%` at `0.5%` per-base error and `2%` at `0.1%` error).
-- **Single-shot blind v0.3.0 cohort:** 18 ENA-verified WGS runs across 7 suites (`blind_holdout_v030`, 21 FASTQ.gz files sealed read-only with SHA-256 checksums on 2026-12-19) were evaluated **strictly once** on locked binary `f35d5c1543862c76a0fff41949154d402331c0377248ad291ff2737ac60ce577` on 2026-12-20 with zero subsequent `src/` edits. Two ultra-large long-read runs (`ERR7287988` first 50,000 reads; `SRR9202034` first 30,000 reads) are read-prefix slices, disclosed as partial in `README.md` and `benchmarks/numbers.json`. On the blind run `v0.3.0` executed first against an uncached filesystem, so paired warm-cache wall times are reported from the dedicated 3-repeat `v0.2.0` vs `v0.3.0` runs on the same host rather than from the cold blind run.
+- **Single-shot blind v0.3.0 cohort:** 18 ENA-verified WGS runs across 7 suites (`blind_holdout_v030`, 21 FASTQ.gz files sealed read-only with SHA-256 checksums on 2026-12-19) were evaluated **strictly once** as a single-shot blind cohort in v0.3.0 on locked binary `f35d5c1543862c76a0fff41949154d402331c0377248ad291ff2737ac60ce577` (v0.3.1 re-evaluates this now-retired cohort on `d89bf582678f70e46820cff5f08247290f593ec9b48cb33493dd09daef707d38`; it is not a fresh blind draw) on 2026-12-20 with zero subsequent `src/` edits. Two ultra-large long-read runs (`ERR7287988` first 50,000 reads; `SRR9202034` first 30,000 reads) are read-prefix slices, disclosed as partial in `README.md` and `benchmarks/numbers.json`. On the blind run `v0.3.0` executed first against an uncached filesystem, so paired warm-cache wall times are reported from the dedicated 3-repeat `v0.2.0` vs `v0.3.0` runs on the same host rather than from the cold blind run.
 
 ## Extra-Call Placement Forensics and HiFi Abundance Diagnostics
 
@@ -64,3 +64,129 @@ Excluding `251,312,225` `host_9606` bases, true microbial base shares are *E. co
 | *S. cerevisiae* (`4932`) | 0.29968 (3.42x) | 0.28992 | -0.00975 (-3.25%) | 0.27958 | -0.02009 (-6.70%) | 1.0000 (0.0000; raw EM `sk_b=34.87 Mb` vs `b_cov=35.80 Mb`) |
 
 The extra `+0.01034` shift (L1 `0.01950 -> 0.04018`) stems from asymmetric saturation scaling: coverage scaling turns on for saturated *E. coli* (`20.93x`) while staying off for low-depth *S. cerevisiae* (`3.42x`).
+
+## 5. v0.3.1 Regression Verification & Competitive Read-Placement Forensics
+
+### 5A. Restored Mock Trace Calls (NCBI Taxids `1063` and `74426`)
+Both calls are genuine trace DNA whose ANI had collapsed below 0.95 in v0.3.0 due to the dyadic sketch / dedup-key regression (checked via competitive `minimap2 -x sr -c --secondary=no` against all called + truth species):
+- **Zymo alt MiSeq (`SRR11487943`) — *Cereibacter sphaeroides* (`1063`):** `119` `MQ>=10` (`109` `MQ>=20`) competitive reads across `105` distinct 1-kb bins, median identity `0.9767` (`98 >= 95%`, `25 >= 99%`). Collapsed to `0.854` in v0.3.0; called `0.979` in v0.3.1.
+- **ATCC MSA-1002 even (`SRR11487914`) — *Collinsella aerofaciens* (`74426`):** `39` `MQ>=10` (`31` `MQ>=20`) competitive reads across `32` distinct 1-kb bins, median identity `0.9535` (`22 >= 95%`, `5 >= 99%`). Already called in v0.2.0 (`0.957`); collapsed to `0.785` in v0.3.0.
+
+### 5B. `cami2_patmg_clinical` (`patmgCAMI2.tar.gz`) — All 31 Calls (Competitive `minimap2` vs. 87 Species)
+`patmgCAMI2.tar.gz` is a real human-blood MiSeq metagenome (`metadata.txt`: `"Real metagenome data from blood of a human host"`; no synthetic ground-truth species list is published). `v0.2.0` calls `18`, `v0.3.0` drops to `8`, and `v0.3.1` calls `31` (`18/18` of `v0.2.0` + `8/8` of `v0.3.0` + `12` `[..1]` + `1` `[.31]`). **`31/31` are confirmed at `>= 3` `MQ>=10` competitive reads (`30/31` at `>= 3` `MQ>=20`, all 13 new calls have `66–741` `MQ>=10` reads across `36–312` 1-kb bins at `0.9500–1.0000` median identity):**
+
+| Taxid | Species | `v0.2/v0.3/v0.3.1` | `v0.3.1` reads | ANI `v0.2 / v0.3 / v0.3.1` | `mm2` `MQ>=10` (`MQ>=20`) | 1-kb bins | Med ID |
+|---|---|---|---:|---|---:|---:|---:|
+| `2015348` | *Burkholderia aenigmatica* | `././Y` | `913.9` | `0.9360 / 0.8375 / 0.9449` | `355` (`151`) | `184` | `0.9796` |
+| `101571` | *Burkholderia ubonensis* | `././Y` | `913.7` | `0.9320 / 0.9382 / 0.9348` | `455` (`204`) | `230` | `0.9730` |
+| `553814` | *Acidovorax carolinensis* | `././Y` | `843.1` | `0.9347 / 0.8810 / 0.9386` | `509` (`247`) | `260` | `0.9730` |
+| `2006980` | *Pseudomonas edaphica* | `Y/./Y` | `720.7` | `0.9794 / 0.8339 / 0.9835` | `669` (`465`) | `333` | `0.9667` |
+| `3240790` | *Pseudomonas gorinensis* | `././Y` | `683.9` | `0.9934 / 0.8040 / 0.9955` | `697` (`530`) | `312` | `0.9787` |
+| `2487344` | *Mycolicibacterium nivoides* | `Y/./Y` | `555.1` | `0.9386 / 0.8412 / 0.9443` | `536` (`309`) | `287` | `0.9841` |
+| `76775` | *Malassezia restricta* | `././Y` | `530.0` | `1.0 / 0.8068 / 1.0` | `741` (`582`) | `305` | `1.0000` |
+| `470` | *Acinetobacter baumannii* | `././Y` | `344.6` | `0.9844 / 0.8166 / 0.9877` | `429` (`310`) | `177` | `0.9756` |
+| `1282` | *Staphylococcus epidermidis* | `Y/./Y` | `283.3` | `1.0 / 0.8287 / 1.0` | `453` (`380`) | `170` | `1.0000` |
+| `2516559` | *Aquirufa antheringensis* | `Y/./Y` | `274.3` | `0.9440 / 0.8597 / 0.9541` | `236` (`113`) | `122` | `0.9861` |
+| `185951` | *Sphingomonas aerolata* | `Y/./Y` | `233.3` | `0.9621 / 0.8110 / 0.9642` | `1545` (`905`) | `130` | `1.0000` |
+| `1871111` | *Acinetobacter defluvii* | `././Y` | `232.4` | `0.9901 / 0.8073 / 0.9979` | `223` (`148`) | `87` | `1.0000` |
+| `88688` | *Caulobacter segnis* | `Y/Y/Y` | `227.9` | `0.9383 / 0.9476 / 0.9424` | `152` (`68`) | `81` | `0.9767` |
+| `1751095` | *Flavobacterium ammoniigenes* | `Y/Y/Y` | `192.6` | `0.9687 / 0.9800 / 0.9762` | `160` (`96`) | `73` | `0.9900` |
+| `1560345` | *Sphingomonas panacis* | `./Y/Y` | `185.4` | `0.9238 / 0.9511 / 0.941` | `209` (`112`) | `104` | `0.9500` |
+| `40324` | *Stenotrophomonas maltophilia* | `Y/./Y` | `179.4` | `0.9835 / 0.795 / 0.9893` | `350` (`278`) | `154` | `0.9683` |
+| `70346` | *Acinetobacter variabilis* | `././Y` | `132.7` | `0.9883 / 0.9976 / 0.9917` | `130` (`98`) | `55` | `0.9843` |
+| `135719` | *Sphingobium amiense* | `././Y` | `132.2` | `0.9683 / 0.9823 / 0.9767` | `90` (`50`) | `42` | `0.9800` |
+| `339` | *Xanthomonas campestris* | `Y/./Y` | `127.1` | `0.9980 / 1.0 / 1.0` | `177` (`126`) | `86` | `0.9900` |
+| `54005` | *Peptoniphilus harei* | `Y/Y/Y` | `111.7` | `0.9866 / 0.9959 / 0.9908` | `170` (`124`) | `70` | `0.9832` |
+| `1751056` | *Flavobacterium ammonificans* | `Y/Y/Y` | `110.3` | `0.9706 / 0.9783 / 0.9783` | `88` (`54`) | `42` | `0.9950` |
+| `1979527` | *Corynebacterium kefirresidentii* | `././Y` | `102.8` | `0.9998 / 0.7903 / 1.0` | `124` (`91`) | `53` | `0.9800` |
+| `29430` | *Acinetobacter haemolyticus* | `Y/./Y` | `96.3` | `0.9884 / 0.9925 / 0.9867` | `104` (`70`) | `47` | `0.9700` |
+| `1886786` | *Sphingobium naphthae* | `././Y` | `93.4` | `0.9532 / 0.9568 / 0.9484` | `66` (`36`) | `36` | `0.9940` |
+| `821` | *Phocaeicola vulgatus* | `Y/Y/Y` | `78.3` | `0.9665 / 0.9728 / 0.9728` | `90` (`58`) | `45` | `1.0000` |
+| `1309` | *Streptococcus mutans* | `Y/./Y` | `77.8` | `1.0 / 0.8198 / 1.0` | `140` (`108`) | `59` | `1.0000` |
+| `1303` | *Streptococcus oralis* | `Y/./Y` | `61.0` | `0.9875 / 0.7654 / 0.9954` | `167` (`112`) | `72` | `0.9700` |
+| `29388` | *Staphylococcus capitis* | `././Y` | `53.5` | `1.0 / 1.0 / 1.0` | `97` (`69`) | `41` | `1.0000` |
+| `165179` | *Segatella copri* | `Y/Y/Y` | `46.1` | `0.9801 / 0.9877 / 0.9863` | `45` (`26`) | `25` | `1.0000` |
+| `477666` | *Bacteroides graminisolvens* | `Y/./Y` | `29.0` | `0.9521 / 0.9589 / 0.9521` | `31` (`15`) | `15` | `0.9853` |
+| `2846259` | *Rockefellervirus IME134801* | `Y/Y/Y` | `9.3` | `0.5716 / 0.9061 / 0.9061` | `6` (`2`) | `2` | `0.9583` |
+
+### 5C. 3-Version Depth Ladders & Independent `K. pneumoniae` (`573`) Titration
+- **10M HG001 titration (`titrate_10m`, independent open replay on `v0.3.1-rc2`, 4 pathogens):**
+  - `10p`: `v0.2.0` `4/4` (`573` ANI `1.000`), `v0.3.0` `4/4` (`1.000`), `v0.3.1` **`4/4` (`1.00000`, `0` non-BG FP, `8.07 s`)**
+  - `25p`: `v0.2.0` `4/4` (`1.000`), `v0.3.0` `4/4` (`1.000`), `v0.3.1` **`4/4` (`1.00000`, `0` non-BG FP, `6.74 s`)**
+  - `100p`: `v0.2.0` `4/4` (`1.000`), `v0.3.0` **`3/4` (`0.85977`, DROPPED)**, `v0.3.1` **`4/4` (`1.00000`, `0` non-BG FP, `7.63 s`)**
+- **1M HG001 index-hopping bleed (`hop_0p01pct` = 100p, `hop_0p05pct` = 500p):**
+  - `100p`: `v0.2.0` `[287,573,1280]` (`573` `1.000`), `v0.3.0` **`[287,1280]` (`573` `0.85464`, DROPPED)**, `v0.3.1` **`[287,573,1280]` (`1.00000`)**
+  - `500p`: `v0.2.0` `[287,573,1280]` (`0.92384`), `v0.3.0` `[287,573,1280]` (`0.92384`), `v0.3.1` **`[287,573,1280]` (`0.92384`)**
+
+**Synthetic 30% 3'-trimmed PCR-duplicate ladder (`test_v031_regressions.py`):**
+
+| Pairs | `v0.2.0` called (ANI) | `v0.3.0` called (ANI) | `v0.3.1` called (ANI) |
+|---:|---|---|---|
+| `25` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `50` | `1` (`1.00000`) | `1` (`0.90799`) | `1` (`1.00000`) |
+| `75` | `1` (`1.00000`) | `1` (`0.91728`) | `1` (`1.00000`) |
+| `100` | `1` (`1.00000`) | `1` (`0.93418`) | `1` (`1.00000`) |
+| `150` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `200` | `1` (`1.00000`) | `1` (`0.94870`) | `1` (`1.00000`) |
+| `300` | `1` (`1.00000`) | `1` (`0.97016`) | `1` (`1.00000`) |
+| `500` | `1` (`1.00000`) | `1` (`0.98516`) | `1` (`1.00000`) |
+| `1000` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+
+**Real *E. coli* `SRR20677273` (`core305`):**
+
+| Pairs | `v0.2.0` called (ANI) | `v0.3.0` called (ANI) | `v0.3.1` called (ANI) |
+|---:|---|---|---|
+| `25` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `50` | `1` (`0.99940`) | `1` (`0.99970`) | `1` (`0.99944`) |
+| `100` | `1` (`0.99910`) | `1` (`0.87783`) | `1` (`0.99885`) |
+| `150` | `1` (`0.99925`) | `0` (`0.89727`) | `1` (`0.99906`) |
+| `200` | `1` (`0.99922`) | `1` (`0.92130`) | `1` (`0.99903`) |
+| `300` | `1` (`0.99929`) | `1` (`0.95054`) | `1` (`0.99911`) |
+| `500` | `1` (`0.99898`) | `1` (`0.93542`) | `1` (`0.99885`) |
+| `1000` | `1` (`0.96604`) | `1` (`0.95014`) | `1` (`0.96604`) |
+
+**Real *K. pneumoniae* `SRR6985677` (`bb_clinical_2500`):**
+
+| Pairs | `v0.2.0` called (ANI) | `v0.3.0` called (ANI) | `v0.3.1` called (ANI) |
+|---:|---|---|---|
+| `10` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `25` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `50` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `100` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `200` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `300` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `500` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+| `1000` | `1` (`1.00000`) | `1` (`1.00000`) | `1` (`1.00000`) |
+
+**Real *K. pneumoniae* `SRR12707110` (`core305`):**
+
+| Pairs | `v0.2.0` called (ANI) | `v0.3.0` called (ANI) | `v0.3.1` called (ANI) |
+|---:|---|---|---|
+| `10` | `0` (`1.00000`) | `0` (`1.00000`) | `0` (`1.00000`) |
+| `25` | `0` (`1.00000`) | `0` (`1.00000`) | `0` (`1.00000`) |
+| `50` | `0` (`0.99928`) | `0` (`0.99959`) | `0` (`0.99927`) |
+| `100` | `0` (`1.00000`) | `0` (`0.88023`) | `0` (`1.00000`) |
+| `200` | `0` (`1.00000`) | `0` (`0.88870`) | `0` (`1.00000`) |
+| `300` | `0` (`0.89361`) | `0` (`0.90575`) | `0` (`0.89361`) |
+| `500` | `0` (`0.88235`) | `0` (`0.89499`) | `0` (`0.88235`) |
+| `1000` | `0` (`0.88081`) | `0` (`0.88840`) | `0` (`0.88081`) |
+
+### 5D. Mapped Structureless Chimeric Null, R6 Boundary Probe, and Reference-FASTA RC
+- **Mapped structureless null — subset (`core305[:40]`, first 40 manifest rows)** (30-bp pieces stitched into 2x150 PE, exercising chaining, EM, dedup, and sketch):
+
+| Pairs | Microbial reads | `v0.2.0` (sp / gen / fam) | `v0.3.0` (sp / gen / fam) | `v0.3.1` (sp / gen / fam) |
+|---:|---:|---|---|---|
+| `10000` | `2,685` | `0 / 0 / 22` | `0 / 6 / 22` | `0 / 0 / 22` |
+| `100000` | `27,281` | `0 / 0 / 2` | `0 / 0 / 22` | `0 / 0 / 22` |
+| `1000000` | `273,439` | `0 / 0 / 0` | `0 / 0 / 22` | `0 / 0 / 22` |
+
+- **Mapped structureless null — all `305/305` `core305` genomes** (30-bp pieces stitched into 2x150 PE, seed 4242, `0` species at every size; genus/family counts rise when all 305 genomes are sampled):
+
+| Pairs | Microbial reads | `v0.2.0` (sp / gen / fam) | `v0.3.0` (sp / gen / fam) | `v0.3.1` (sp / gen / fam) |
+|---:|---:|---|---|---|
+| `10000` | `4,718` | `0 / 35 / 96` | `0 / 38 / 98` | `0 / 37 / 98` |
+| `100000` | `47,270` | `0 / 0 / 104` | `0 / 1 / 137` | `0 / 0 / 129` |
+| `1000000` | `474,502` | `0 / 0 / 0` | `0 / 0 / 89` | `0 / 0 / 31` |
+
+- **R6 6-seed exact-boundary probe** (seeds 19–24, 1.5 Mb genome, 12,000 PE150 pairs, 0.5% error): at true ANI `0.950`, `v0.2.0` calls `0/6` (mean `0.94857`), `v0.3.0` calls `6/6` (mean `0.95134`), `v0.3.1` calls `0/6` (mean `0.94695`); at true ANI `0.960`, all three call `6/6` (`0.96111` / `0.96091` / `0.95881`).
+- **Full reference-FASTA reverse complement (`dev30` 30 genomes + 9,866 AMR CDS, `v0.3.1`):** Zymo D6300 (`ERR2984773`): `0/9` species differ (`max |Δ seq| = 6.94e-5`, `max |Δ ANI| = 1.00e-5`), `2/140` AMR calls differ (`140` fwd vs. `138` RC). `SRR12707110`: `0/1` species differ, `0/57` AMR calls differ. SE read RC (`SRR172902`, `6.56M` reads on `v0.3.0`) is byte-identical across all 4 TSVs.

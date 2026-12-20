@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Draw the two LITTORAL v0.3.0 benchmark plates.
+"""Draw the two LITTORAL v0.3.1 benchmark plates.
 
 Every plotted value and every number printed in a title or label is read from
 benchmarks/numbers.json; nothing is typed in by hand.
 
-usage: make_figures_v030.py [numbers.json] [output_dir]
+usage: make_figures.py [numbers.json] [output_dir]
 """
 import json
 import sys
@@ -19,7 +19,7 @@ REPO = Path(".")
 NUM_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "benchmarks" / "numbers.json"
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else REPO / "figures"
 N = json.loads(NUM_PATH.read_text())
-VER = ".".join(N["version"].split(".")[:2])          # "0.3"
+VER = N["version"]                                   # "0.3.1"
 V3, V2 = f"LITTORAL v{VER}", "LITTORAL v0.2"
 
 C3, C2, CS, CK = "#0f766e", "#5eead4", "#3b82f6", "#d97706"
@@ -100,7 +100,7 @@ def fig1():
     fig = plt.figure(figsize=(14, 8.5))
     gs = fig.add_gridspec(2, 3, left=0.075, right=0.985, top=0.83, bottom=0.085,
                           hspace=0.66, wspace=0.36, width_ratios=[1.12, 1.0, 1.0])
-    fig.text(0.012, 0.955, f"Accuracy, blind validation and calibration (v{N['version']})",
+    fig.text(0.012, 0.955, f"Accuracy, retired-blind validation and calibration (v{N['version']})",
              fontsize=13.5, fontweight="bold", va="center")
     legend_strip(fig, [(V3, C3, "fill"), (V2, C2, "fill"), ("Sylph", CS, "fill"),
                        ("Kraken2 (conf. 0.1)", CK, "fill")])
@@ -109,20 +109,20 @@ def fig1():
     # ---- a: blind CSF per run -----------------------------------------------------------
     ax = fig.add_subplot(gs[0, 0])
     runs = blind["miller2019_csf_v3_per_run"]
-    order = sorted(runs, key=lambda k: -runs[k]["v030_total"])
+    order = sorted(runs, key=lambda k: -runs[k]["v031_total"])
     h = 0.29
     for i, k in enumerate(order):
         r = runs[k]
-        ax.barh(i - h, r["v030_confirmed"], h, color=C3)
-        if r["v030_total"] > r["v030_confirmed"]:
-            ax.barh(i - h, r["v030_total"] - r["v030_confirmed"], h, left=r["v030_confirmed"],
+        ax.barh(i - h, r["v031_confirmed"], h, color=C3)
+        if r["v031_total"] > r["v031_confirmed"]:
+            ax.barh(i - h, r["v031_total"] - r["v031_confirmed"], h, left=r["v031_confirmed"],
                     facecolor="white", edgecolor=C3, hatch="////", lw=0.6)
         ax.barh(i, r["v020_confirmed"], h, color=C2)
         if r["v020_total"] > r["v020_confirmed"]:
             ax.barh(i, r["v020_total"] - r["v020_confirmed"], h, left=r["v020_confirmed"],
                     facecolor="white", edgecolor=C2, hatch="////", lw=0.6)
         ax.barh(i + h, r["sylph_total"], h, color=CS)
-        ax.text(r["v030_total"] + 0.4, i - h, f"{r['v030_confirmed']}/{r['v030_total']}",
+        ax.text(r["v031_total"] + 0.4, i - h, f"{r['v031_confirmed']}/{r['v031_total']}",
                 va="center_baseline", fontsize=6.3, color=C3, fontweight="bold")
         ax.text(r["v020_total"] + 0.4, i, f"{r['v020_confirmed']}/{r['v020_total']}",
                 va="center_baseline", fontsize=6.3, color=C2T)
@@ -130,14 +130,14 @@ def fig1():
                 color=CS)
     ax.set_yticks(range(len(order)), order, fontsize=7.5)
     ax.set_ylim(len(order) - 0.45, -0.55)
-    xmax = max(max(r["v030_total"], r["v020_total"]) for r in runs.values())
+    xmax = max(max(r["v031_total"], r["v020_total"]) for r in runs.values())
     ax.set_xlim(0, xmax * 1.12)
     ax.set_xlabel("Species called per sample (LITTORAL: confirmed / called)")
     ax.tick_params(axis="y", length=0)
     ct = blind["clinical_totals"]
     c = ct["miller2019_csf_v3"]
-    head(ax, "a", f"All {c['v030_total']} calls on {c['runs']} unseen CSF samples are confirmed",
-         ["Scored once on the frozen release; confirmed = reads align to that genome",
+    head(ax, "a", f"All {c['v031_total']} calls on {c['runs']} retired-blind CSF samples are confirmed",
+         ["Retired v0.3.0 blind cohort (re-evaluated on v0.3.1); confirmed = reads align",
           f"v0.2 made {c['v020_total']} calls (all confirmed), Sylph {c['sylph_total']}"
           if c["v020_total"] == c["v020_confirmed"] else
           f"v0.2 made {c['v020_total']} calls, Sylph {c['sylph_total']}"])
@@ -158,7 +158,7 @@ def fig1():
         fw = "bold" if last else "normal"
         ax.text(x0, y, f"{lab} ({t['runs']})",
                 transform=ax.transAxes, fontsize=7.5, va="center", fontweight=fw)
-        ax.text(cols[0], y, f"{t['v030_confirmed']}/{t['v030_total']}", transform=ax.transAxes,
+        ax.text(cols[0], y, f"{t['v031_confirmed']}/{t['v031_total']}", transform=ax.transAxes,
                 fontsize=7.5, color=C3, ha="center", va="center", fontweight="bold")
         ax.text(cols[1], y, f"{t['v020_confirmed']}/{t['v020_total']}", transform=ax.transAxes,
                 fontsize=7.5, color=C2T, ha="center", va="center", fontweight=fw)
@@ -178,7 +178,7 @@ def fig1():
     w = 0.25
     for i, k in enumerate(labels):
         m = mk[k]
-        for j, (key, col, tc) in enumerate([("v030_score", C3, C3), ("v020_score", C2, C2T),
+        for j, (key, col, tc) in enumerate([("v031_score", C3, C3), ("v020_score", C2, C2T),
                                             ("sylph_score", CS, CS)]):
             v = m[key]["f1"]
             x = i + (j - 1) * w
@@ -191,12 +191,12 @@ def fig1():
     ax.set_ylim(0, 1.2)
     ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
     ax.set_ylabel("Species F1, all reported species")
-    pairs = [(mk[k]["v030_score"]["f1"], mk[k]["sylph_score"]["f1"]) for k in labels]
+    pairs = [(mk[k]["v031_score"]["f1"], mk[k]["sylph_score"]["f1"]) for k in labels]
     b, t, wv = cmp_counts(pairs, 0.0005)
-    extra = [c["reads"] for k in labels for c in mk[k]["mm2_fp_check_competitive"].values()]
-    nfp = sum(mk[k]["v030_score"]["fp"] for k in labels)
+    extra = [c["reads"] for k in labels for tid, c in mk[k]["mm2_fp_check_competitive"].items() if tid in mk[k]["v031_score"]["fp_taxids"]]
+    nfp = sum(mk[k]["v031_score"]["fp"] for k in labels)
     assert nfp == len(extra) and min(extra) > 0
-    head(ax, "b", f"Blind mocks: above Sylph on {b} of {len(pairs)}, below on {wv}",
+    head(ax, "b", f"Retired-blind mocks: above Sylph on {b} of {len(pairs)}, below on {wv}",
          [f"All {nfp} extra v{VER} calls have competitive reads aligning",
           f"to that genome ({min(extra):,} to {max(extra):,} reads each)"])
     ax.text(0.0, -0.25, "* hatched: scored on a partial slice (30k or 50k reads)\n   of a long-read run", va="center",
@@ -208,29 +208,29 @@ def fig1():
     pub = N["public_wetlab_v020_suite"]
     bm = N["single_shot_blind_v030"]["mocks"]
     rows = [
-        ("Zymo D6310 log", core["zymo_d6310"]["v030"]["l1_seq"],
+        ("Zymo D6310 log", core["zymo_d6310"]["v031"]["l1_seq"],
          core["zymo_d6310"]["v020"]["l1_seq"], core["zymo_d6310"]["sylph"]["l1_seq"]),
-        ("Zymo D6300 (1,005)", core["zymo_d6300_1005"]["v030"]["l1_seq"],
+        ("Zymo D6300 (1,005)", core["zymo_d6300_1005"]["v031"]["l1_seq"],
          core["zymo_d6300_1005"]["v020"]["l1_seq"], None),
-        ("Zymo D6300 (305)", core["zymo_d6300_305"]["v030"]["l1_seq"],
+        ("Zymo D6300 (305)", core["zymo_d6300_305"]["v031"]["l1_seq"],
          core["zymo_d6300_305"]["v020"]["l1_seq"],
          core["zymo_d6300_305"]["incumbents"]["sylph"]["score_theoretical"]["l1_seq"]),
-        ("ATCC MSA-1003\u2020", core["atcc_msa1003"]["v030_l1_tax"],
+        ("ATCC MSA-1003\u2020", core["atcc_msa1003"]["v031_l1_tax"],
          core["atcc_msa1003"]["v020"]["l1_tax"], None),
-        ("Blind ATCC-1002 r5\u2020", bm["atcc_msa1002_rep5"]["v030_score"]["l1_tax"],
+        ("Retired ATCC-1002 r5\u2020", bm["atcc_msa1002_rep5"]["v031_score"]["l1_tax"],
          bm["atcc_msa1002_rep5"]["v020_score"]["l1_tax"], None),
-        ("Nanopore mock", lr["ont_meta"]["l1_seq"], lr["v020_ont_l1"], lr.get("sylph_ont_l1")),
-        ("Blind Zymo HMW ONT*", bm["zymo_hmw_r104_50k"]["v030_score"]["l1_seq"],
+        ("Retired Zymo HMW ONT*", bm["zymo_hmw_r104_50k"]["v031_score"]["l1_seq"],
          bm["zymo_hmw_r104_50k"]["v020_score"]["l1_seq"], None),
-        ("Blind ATCC-1003 HiFi\u2020*", bm["atcc_msa1003_hifi_30k"]["v030_score"]["l1_tax"],
+        ("Nanopore mock", lr["ont_meta_v031"]["l1_seq"], lr["v020_ont_l1"], lr.get("sylph_ont_l1")),
+        ("Retired ATCC-1003 HiFi\u2020*", bm["atcc_msa1003_hifi_30k"]["v031_score"]["l1_tax"],
          bm["atcc_msa1003_hifi_30k"]["v020_score"]["l1_tax"], None),
-        ("Zymo 2nd run (305)", pub["zymo_alt_ilmn"]["v030"]["l1_seq"],
+        ("Zymo 2nd run (305)", pub["zymo_alt_ilmn"]["v031"]["l1_seq"],
          pub["zymo_alt_ilmn"]["v020"]["l1_seq"], None),
-        ("Blind Zymo rep 3", bm["zymo_rep3"]["v030_score"]["l1_seq"],
+        ("Retired Zymo rep 3", bm["zymo_rep3"]["v031_score"]["l1_seq"],
          bm["zymo_rep3"]["v020_score"]["l1_seq"], None),
-        ("Zymo 2nd run (1,005)", pub["zymo_alt_ilmn"]["v030_1005"]["l1_seq"],
+        ("Zymo 2nd run (1,005)", pub["zymo_alt_ilmn"]["v031_1005"]["l1_seq"],
          pub["zymo_alt_ilmn"]["v020_1005"]["l1_seq"], None),
-        ("HiFi mock", lr["hifi_meta"]["l1_seq"], lr["v020_hifi_l1"], lr.get("sylph_hifi_l1")),
+        ("HiFi mock", lr["hifi_meta_v031"]["l1_seq"], lr["v020_hifi_l1"], lr.get("sylph_hifi_l1")),
     ]
     for i, (lab, a, bq, s) in enumerate(rows):
         ax.plot([a, bq], [i, i], color=LIGHT, lw=2.4, zorder=1, solid_capstyle="round")
@@ -252,7 +252,7 @@ def fig1():
     b, t, wv = cmp_counts([(r[1], r[2]) for r in rows], 0.0005, lower_better=True)
     head(ax, "c", f"All 12 mocks: {b} lower, {t} equal, {wv} higher",
          [f"v{VER} vs v0.2 (truth-matched L1); square: Sylph where run",
-          "Sorted: lower (top 5), equal (2), higher (bottom 5)"])
+          f"Sorted: lower (top {b}), equal ({t}), higher (bottom {wv})"])
     ax.text(-0.27, -0.215, "\u2020 copy-weighted L1 (ATCC)   * partial long-read slice",
             transform=ax.transAxes, fontsize=6.8, color=GREY)
 
@@ -261,21 +261,21 @@ def fig1():
     pub = N["public_wetlab_v020_suite"]
     d305 = core["zymo_d6300_305"]
     mocks = [
-        ("Zymo\nD6300\n(305)", d305["v030"]["f1"], d305["v020"]["f1"],
+        ("Zymo\nD6300\n(305)", d305["v031"]["f1"], d305["v020"]["f1"],
          d305["incumbents"]["sylph"]["score_theoretical"]["f1"],
          d305["incumbents"]["kraken2_conf01"]["score_theoretical"]["f1"]),
-        ("Zymo\nD6300\n(1,005)", core["zymo_d6300_1005"]["v030"]["f1"],
+        ("Zymo\nD6300\n(1,005)", core["zymo_d6300_1005"]["v031"]["f1"],
          core["zymo_d6300_1005"]["v020"]["f1"], None, None),
-        ("Zymo\nD6310\nlog", core["zymo_d6310"]["v030"]["f1"], core["zymo_d6310"]["v020"]["f1"],
+        ("Zymo\nD6310\nlog", core["zymo_d6310"]["v031"]["f1"], core["zymo_d6310"]["v020"]["f1"],
          core["zymo_d6310"]["sylph"]["f1"], core["zymo_d6310"]["kraken2_conf01"]["f1"]),
-        ("ATCC\nMSA-\n1003", core["atcc_msa1003"]["v030"]["f1"], core["atcc_msa1003"]["v020"]["f1"],
+        ("ATCC\nMSA-\n1003", core["atcc_msa1003"]["v031"]["f1"], core["atcc_msa1003"]["v020"]["f1"],
          core["atcc_msa1003"]["sylph"]["f1"], core["atcc_msa1003"]["kraken2_conf01"]["f1"]),
-        ("ATCC\nMSA-\n1002", pub["atcc_msa1002_even"]["v030"]["f1"],
+        ("ATCC\nMSA-\n1002", pub["atcc_msa1002_even"]["v031"]["f1"],
          pub["atcc_msa1002_even"]["v020"]["f1"], pub["atcc_msa1002_even"]["sylph"]["f1"],
          pub["atcc_msa1002_even"]["kraken2_conf01"]["f1"]),
-        ("Zymo\nD6300\n2nd run", pub["zymo_alt_ilmn"]["v030"]["f1"], pub["zymo_alt_ilmn"]["v020"]["f1"],
+        ("Zymo\nD6300\n2nd run", pub["zymo_alt_ilmn"]["v031"]["f1"], pub["zymo_alt_ilmn"]["v020"]["f1"],
          pub["zymo_alt_ilmn"]["sylph"]["f1"], pub["zymo_alt_ilmn"]["kraken2_conf01"]["f1"]),
-        ("HMP\neven\nmock", pub["hmp_mock_even"]["v030"]["f1"], pub["hmp_mock_even"]["v020"]["f1"],
+        ("HMP\neven\nmock", pub["hmp_mock_even"]["v031"]["f1"], pub["hmp_mock_even"]["v020"]["f1"],
          pub["hmp_mock_even"]["sylph"]["f1"], pub["hmp_mock_even"]["kraken2_conf01"]["f1"]),
     ]
     w = 0.2
@@ -307,7 +307,7 @@ def fig1():
     # ---- e: depth ladders -----------------------------------------------------------------
     ax = fig.add_subplot(gs[1, 1])
     L = N["depth_ladders_37"]
-    li, sa, ec = L["l_innocua_lso"], L["salmonella_lso"], L["e_coli_k12_pos"]
+    li, sa, ec = L["l_innocua_lso_v031"], L["salmonella_lso_v031"], L["e_coli_k12_pos_v031"]
     tot = li["total"]
     groups = [
         ("L. innocua", "left out of the reference: any call is wrong", ALARM,
@@ -344,8 +344,7 @@ def fig1():
     ax.set_xlim(-3.4, tot + 3.6)
     ax.set_ylim(y - 0.9, -0.6)
     ax.axis("off")
-    head(ax, "e", f"Calls on an absent species fall from {L['v020_l_innocua_lso']} to "
-         f"{li['runs_any_species']} of {tot} runs",
+    head(ax, "e", f"Absent L. innocua: {li['runs_any_species']} of {tot} (matches v0.2)",
          ["One circle per subsample of a real isolate run; filled = a species was called",
           f"Excludes {li['runs_any_species_unfiltered'] - li['runs_any_species']} L. innocua "
           f"runs whose only call is verified SARS-CoV-2 carry-over"], x=0.0)
@@ -357,11 +356,11 @@ def fig1():
     off = {"100_0": (-9, 3, "right"), "95_5": (-9, 4, "right"), "90_10": (-9, 4, "right"),
            "50_50": (9, -8, "left"), "0_100": (11, -9, "left")}
     for k, v in S.items():
-        ax.scatter([v["true_base_k12"]], [v["pred_k12"]], s=46, color=C3, zorder=3,
+        ax.scatter([v["true_base_k12"]], [v["v031_pred_k12"]], s=46, color=C3, zorder=3,
                    edgecolor="white", lw=0.5)
         dx, dy, ha = off[k]
         ax.annotate(f"{k.replace('_', ':')}   error {f3(v['l1_base'])}",
-                    (v["true_base_k12"], v["pred_k12"]), xytext=(dx, dy),
+                    (v["true_base_k12"], v["v031_pred_k12"]), xytext=(dx, dy),
                     textcoords="offset points", fontsize=7.5, color=C3, ha=ha, va="center")
     ax.text(0.47, 0.53, "perfect", rotation=38, fontsize=7.5, color=GREY, ha="center",
             va="center", rotation_mode="anchor")
@@ -371,8 +370,8 @@ def fig1():
     ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
     ax.set_xlabel("True K-12 share of E. coli bases")
     ax.set_ylabel("Estimated K-12 share")
-    l1 = [v["l1_base"] for v in S.values()]
-    same = all(abs(v["l1_base"] - v["v020_l1_base"]) < 0.0005 for v in S.values())
+    l1 = [v["v031_l1_base"] for v in S.values()]
+    same = all(abs(v["v031_l1_base"] - v["v020_l1_base"]) < 0.0005 for v in S.values())
     head(ax, "f", f"Two E. coli strains resolved in all {len(S)} mixtures",
          ["K-12 vs O157:H7 read mixtures; labels: nominal mix and",
           f"error of the estimate (L1, {f3(min(l1))} to {f3(max(l1))}"
@@ -408,14 +407,14 @@ def fig2():
         "hifi_meta": "HiFi metagenome", "zymo_alt_scale1005": "Zymo 2nd run, 1,005 genomes",
         "zymo_alt": "Zymo D6300 2nd run", "clin_spike_100": "Spike-in, 1M human pairs",
     }
-    keys = sorted(names, key=lambda k: -P[k]["v030_wall_s"])
+    keys = sorted(names, key=lambda k: -P[k]["v031_wall_s"])
 
     # ---- a: wall time ---------------------------------------------------------------------
     ax = fig.add_subplot(top[0, 0])
     ratios = []
     for i, k in enumerate(keys):
         p = P[k]
-        a, bq = p["v030_wall_s"], p["v020_wall_mean"]
+        a, bq = p["v031_wall_s"], p["v020_wall_mean"]
         ratios.append(bq / a)
         ax.plot([a, bq], [i, i], color=LIGHT, lw=3, zorder=1, solid_capstyle="round")
         ax.scatter(p["v020_wall_runs"], [i] * len(p["v020_wall_runs"]), s=8, color=C2T, zorder=2,
@@ -438,7 +437,7 @@ def fig2():
     ax.set_ylim(len(keys) - 0.4, -0.6)
     ax.tick_params(axis="y", length=0)
     ax.set_xlabel("Query time (log scale; left is faster)")
-    sy = [(P[k]["v030_wall_s"], P[k]["sylph_wall_s"]) for k in keys if P[k]["sylph_wall_s"] is not None]
+    sy = [(P[k]["v031_wall_s"], P[k]["sylph_wall_s"]) for k in keys if P[k]["sylph_wall_s"] is not None]
     sb, st, sw = cmp_counts(sy, 0.005, lower_better=True)
     head(ax, "a", f"Queries run {min(ratios):.1f} to {max(ratios):.1f}x faster than v0.2",
          [f"16 threads, warm cache; labels: speed-up and v{VER} time",
@@ -449,8 +448,8 @@ def fig2():
     deltas = []
     for i, k in enumerate(keys):
         p = P[k]
-        a, bq = p["v030_peak_rss_mb"] / 1024, p["v020_rss_mean"] / 1024
-        deltas.append(p["v030_peak_rss_mb"] - p["v020_rss_mean"])
+        a, bq = p["v031_peak_rss_mb"] / 1024, p["v020_rss_mean"] / 1024
+        deltas.append(p["v031_peak_rss_mb"] - p["v020_rss_mean"])
         ax.plot([a, bq], [i, i], color=LIGHT, lw=3, zorder=1, solid_capstyle="round")
         ax.scatter([bq], [i], s=44, color=C2, zorder=3, edgecolor="white", lw=0.5)
         if p["sylph_peak_rss_mb"] is not None:
@@ -479,7 +478,7 @@ def fig2():
     sizes = [("dev30", 30), ("core305", 305), ("scale1005", 1005)]
     xs = [0, 1, 2]
     series = [
-        (f"v{VER}", C3, C3, [B[f"{s}_v030"] for s, _ in sizes], "o"),
+        (f"v{VER}", C3, C3, [B[f"{s}_v031"] for s, _ in sizes], "o"),
         ("v0.2", C2, C2T, [B[f"{s}_v020"] for s, _ in sizes], "o"),
         ("Kraken2", CK, CK, [None, B["core305_kraken2_host"], B["scale1005_kraken2_host"]], "^"),
     ]
@@ -513,18 +512,18 @@ def fig2():
     axm.set_xlabel(f"Microbial genomes in reference\n(plus {host_gb:.2f} Gb of human host genomes)")
     for a_ in (axt, axm):
         a_.set_xlim(-0.3, 2.5)
-    axt.text(2.12, B["scale1005_v030"]["wall_s"], f"v{VER}", color=C3, fontsize=7.5, va="center",
+    axt.text(2.12, B["scale1005_v031"]["wall_s"], f"v{VER}", color=C3, fontsize=7.5, va="center",
              fontweight="bold")
     axt.text(2.12, B["scale1005_v020"]["wall_s"], "v0.2", color=C2T, fontsize=7.5, va="center")
     axt.text(2.12, B["scale1005_kraken2_host"]["wall_s"], "Kraken2", color=CK, fontsize=7.5,
              va="center")
     axm.text(0.02, 0.86, f"v0.2 memory is within "
-             f"{max(abs(B[f'{s}_v030']['peak_rss_mb'] - B[f'{s}_v020']['peak_rss_mb']) for s, _ in sizes):.0f}"
+             f"{max(abs(B[f'{s}_v031']['peak_rss_mb'] - B[f'{s}_v020']['peak_rss_mb']) for s, _ in sizes):.0f}"
              f" MB of v{VER} (not drawn)", transform=axm.transAxes, fontsize=7, color=GREY)
-    r2 = [B[f"{s}_v020"]["wall_s"] / B[f"{s}_v030"]["wall_s"] for s, _ in sizes]
-    rk = B["scale1005_kraken2_host"]["wall_s"] / B["scale1005_v030"]["wall_s"]
+    r2 = [B[f"{s}_v020"]["wall_s"] / B[f"{s}_v031"]["wall_s"] for s, _ in sizes]
+    rk = B["scale1005_kraken2_host"]["wall_s"] / B["scale1005_v031"]["wall_s"]
     head(axt, "c", f"Index builds {min(r2):.1f} to {max(r2):.1f}x faster than v0.2",
-         ["16 threads, paired warm cache (v0.2: mean of 3 repeats)",
+         ["16 threads, warm cache (.lit byte-identical to v0.2/v0.3.0)",
           "Kraken2: timed once on an earlier host (not paired)"], x=-0.2)
 
     # ---- d: spike ladder --------------------------------------------------------------------
@@ -542,8 +541,8 @@ def fig2():
         axw.scatter([i + 0.12] * len(p["v020_wall_runs"]), p["v020_wall_runs"], s=9, color=C2T,
                     alpha=0.6, lw=0)
         axw.scatter([i + 0.12], [p["v020_wall_mean"]], s=44, color=C2, edgecolor="white", lw=0.5)
-        axw.scatter([i - 0.12], [s["v030_wall_s"]], s=44, color=C3, edgecolor="white", lw=0.5)
-        axw.text(i - 0.12, s["v030_wall_s"] - 0.13, f"{s['v030_wall_s']:.2f} s", ha="center",
+        axw.scatter([i - 0.12], [s["v031_wall_s"]], s=44, color=C3, edgecolor="white", lw=0.5)
+        axw.text(i - 0.12, s["v031_wall_s"] - 0.13, f"{s['v031_wall_s']:.2f} s", ha="center",
                  va="top", fontsize=7.5, color=C3, fontweight="bold")
         axw.text(i + 0.12, p["v020_wall_mean"] + 0.13, f"{p['v020_wall_mean']:.2f} s", ha="center",
                  va="bottom", fontsize=7.5, color=C2T)
@@ -558,7 +557,7 @@ def fig2():
     axw.set_xlabel("Read pairs spiked per pathogen\ninto 1M human read pairs")
     tp = {Sp[k]["tp"] for k in lv}
     fp = sum(Sp[k]["fp"] for k in lv)
-    ws = [Sp[k]["v030_wall_s"] for k in lv]
+    ws = [Sp[k]["v031_wall_s"] for k in lv]
     assert len(tp) == 1
     head(ax, "d", f"All {tp.pop()} spiked pathogens found, {fp} false calls",
          [f"One filled dot per pathogen detected by v{VER}",
@@ -570,12 +569,12 @@ def fig2():
     ct = N["single_shot_blind_v030"]["clinical_totals"]["miller2019_csf_v3"]
     coh = [("CSF, 8 samples", core["miller2019_csf_v1"]),
            ("CSF, 8 more samples", pub["miller2019_csf_v2"]),
-           (f"CSF, {ct['runs']} blind samples", ct),
+           (f"CSF, {ct['runs']} retired-blind", ct),
            ("Nanopore body fluid", pub["gu2021_ont_mngs"])]
     h = 0.25
-    xmax = max(c["v030_total"] for _, c in coh)
+    xmax = max(c["v031_total"] for _, c in coh)
     for i, (lab, c) in enumerate(coh):
-        for j, (pre, col, tc) in enumerate([("v030", C3, C3), ("v020", C2, C2T)]):
+        for j, (pre, col, tc) in enumerate([("v031", C3, C3), ("v020", C2, C2T)]):
             y = i + (j - 1) * h
             conf, tot_ = c[f"{pre}_confirmed"], c[f"{pre}_total"]
             ax.barh(y, conf, h * 0.9, color=col)
@@ -602,7 +601,7 @@ def fig2():
     ax.set_xticks([0, 50, 100, 150])
     ax.tick_params(axis="y", length=0)
     ax.set_xlabel("Species called, summed over samples")
-    tc_, tt_ = sum(c["v030_confirmed"] for _, c in coh), sum(c["v030_total"] for _, c in coh)
+    tc_, tt_ = sum(c["v031_confirmed"] for _, c in coh), sum(c["v031_total"] for _, c in coh)
     head(ax, "e", f"{tc_} of {tt_} clinical calls are confirmed",
          ["Solid: reads align to the called genome; hatched: not",
           "confirmed. Sylph and Kraken2: calls made, unchecked"], x=-0.27)

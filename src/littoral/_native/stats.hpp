@@ -733,7 +733,7 @@ struct AniDual {
 //      max(1, raw/uniq) for PCR-dup invariance) and one-sided Wilson upper bound (z = 1.6448536).
 //  (2) Whole-genome 16-block genomic jackknife doubly-truncated Poisson (DTP) containment ANI.
 //      Starting from T = max(2, median_nz), advances T upward until the remaining upper tail
-//      c > T significantly exceeds the right-censored ZTP expectation (dtp_tail_log_glrt, 0.5*erfc(sqrt(g)) < tail_alpha),
+//      c > T significantly exceeds the Fisher-SE-inflated (Z_99 = 2.326347874) right-censored DTP expectation (poisson_sf < tail_alpha),
 //      separating single-copy bulk (1 <= c <= T) from high-copy repeats/hotspots (c > T) without
 //      clamping bias, floored by exact DTP Fisher-information variance and Student-t_{0.95, 15}.
 inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
@@ -742,7 +742,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                                  double fallback_n, double fallback_e, double fallback_chains,
                                  const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
                                  double eps_eff, int k_mer, double z = 1.6448536269514722,
-                                 double tail_alpha = 0.01, uint32_t sk_len = UINT32_MAX, uint64_t sum_nd = 0) {
+                                 double tail_alpha = 0.01, uint64_t sum_nd = 0) {
     AniDual out;
     const double kd = static_cast<double>(k_mer);
     const double eps = std::clamp(eps_eff, 0.0, 0.25);
@@ -788,8 +788,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
         std::vector<uint32_t> nz;
         nz.reserve(std::min<uint32_t>(sk_size, 4096U));
         uint32_t cmax = 0;
-        const uint32_t arr_len = (sk_len == UINT32_MAX) ? sk_size : sk_len;
-        for (uint32_t u = 0; u < arr_len; ++u) {
+        for (uint32_t u = 0; u < sk_size; ++u) {
             uint32_t c = sk_hits[u];
             if (c > 0) {
                 nz.push_back(c);
@@ -827,9 +826,26 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                 while (T < H) {
                     uint32_t obs_gt = tot_nz - cum_n;
                     if (obs_gt == 0U) break;
-                    if (cum_n >= DTP_MIN_BULK_BINS && cum_s < static_cast<uint64_t>(cum_n) * static_cast<uint64_t>(T)) {
-                        double g_tail = dtp_tail_log_glrt(cum_n, cum_s, obs_gt, T);
-                        if (0.5 * std::erfc(std::sqrt(g_tail)) < tail_alpha) break;
+                    if (cum_n >= DTP_MIN_BULK_BINS && cum_s > cum_n && cum_s < static_cast<uint64_t>(cum_n) * T) {
+                        double r_t = static_cast<double>(cum_s) / static_cast<double>(cum_n);
+                        double lam_t = solve_dtp_lambda(r_t, T);
+                        if (std::isfinite(lam_t) && lam_t > 1e-9) {
+                            double mt = 0.0, vt = 0.0, p_in = 0.0, p_gt = 0.0;
+                            dtp_moments(lam_t, T, mt, vt, p_in, p_gt);
+                            if (p_in > 1e-12 && vt > 1e-12) {
+                                // Account for Fisher-information uncertainty in log(lam_t) via one-sided upper bound
+                                // so mild sampling error in lam_t never prematurely truncates a pure Poisson bulk.
+                                double se_log_lam = 1.0 / std::sqrt(static_cast<double>(cum_n) * vt);
+                                constexpr double Z_99 = 2.3263478740408408; // exact one-sided Phi^{-1}(1 - 0.01)
+                                double lam_hi = lam_t * std::exp(std::min(4.0, Z_99 * se_log_lam));
+                                double mth = 0.0, vth = 0.0, p_in_h = 0.0, p_gt_h = 0.0;
+                                dtp_moments(lam_hi, T, mth, vth, p_in_h, p_gt_h);
+                                if (p_in_h > 1e-12) {
+                                    double exp_gt = static_cast<double>(cum_n) * p_gt_h / p_in_h;
+                                    if (poisson_sf(obs_gt, exp_gt) < tail_alpha) break;
+                                }
+                            }
+                        }
                     }
                     ++T;
                     cum_n += hist[T];
@@ -842,7 +858,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
             uint32_t tot_in_n = 0;
             uint64_t tot_in_s = 0;
             uint32_t tot_hi_n = 0;
-            for (uint32_t u = 0; u < arr_len; ++u) {
+            for (uint32_t u = 0; u < sk_size; ++u) {
                 uint32_t c = sk_hits[u];
                 if (c < min_c) continue;
                 uint8_t b = sk_blk[u] & 15U;

@@ -17,7 +17,7 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.3.0";
+static constexpr const char* VERSION_STR = "0.3.1";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };
@@ -72,10 +72,6 @@ static constexpr uint32_t MAX_GENOME_BINS = 4096;
 static constexpr uint64_t TARGET_BIN_BP = 1000;
 static constexpr uint32_t TARGET_SKETCH_SIZE = 4096;
 static constexpr uint32_t MAX_SKETCH_SIZE = 8192;
-// Adaptive dyadic low-depth containment sketch cap (4x TARGET_SKETCH_SIZE, ~1/183 bp on 3 Mb)
-// and per-genome deduplicated event budget before halving back down to TARGET_SKETCH_SIZE.
-static constexpr uint32_t TARGET_DYAD_SKETCH_SIZE = TARGET_SKETCH_SIZE * 4U;
-static constexpr size_t DYAD_SKETCH_BUDGET = 65536ULL;
 
 static constexpr uint32_t MIN_AMR_BINS = 8;
 static constexpr uint32_t MAX_AMR_BINS = 256;

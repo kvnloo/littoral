@@ -276,12 +276,6 @@ inline void chain_read_anchors_span(ChainScratch& sc,
                     rc.tb_begin = static_cast<uint32_t>(a.sync_idx);
                     rc.tb_len = 1;
                 }
-                uint64_t h = syncs[a.sync_idx].hash;
-                if ((h >> key_shift) <= (ani_thresh[eid] >> key_shift)) {
-                    uint32_t suf = static_cast<uint32_t>((h >> key_shift) & 0xFFFFFFFFULL);
-                    sc.sketch_pool.push_back(suf);
-                    rc.pad2 = 1;
-                }
             }
             sc.chains.push_back(rc);
             i = j;
@@ -753,10 +747,10 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                 fh.concordant = true;
                 fh.score = conc_score;
                 fh.n_seeds = tot_seeds;
-                uint32_t rstart = std::min(conc1.ext_start, conc2.ext_start);
-                uint32_t rend = std::max(conc1.ext_end, conc2.ext_end);
-                fh.ref_start_q = (rstart + (1U << POS_SHIFT)) >> (POS_SHIFT + 1);
-                fh.ref_span_q = ((rend > rstart ? (rend - rstart) : 0U) + (1U << POS_SHIFT)) >> (POS_SHIFT + 1);
+                uint32_t rstart = std::min(conc1.ref_start, conc2.ref_start);
+                uint32_t rend = std::max(conc1.ref_end, conc2.ref_end);
+                fh.ref_start_q = rstart >> POS_SHIFT;
+                fh.ref_span_q = (rend > rstart ? (rend - rstart) : 0U) >> 4;
                 fh.start_bin = std::min(conc1.start_bin, conc2.start_bin);
                 fh.end_bin = std::max(conc1.end_bin, conc2.end_bin);
                 fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
@@ -790,8 +784,8 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                     fh.concordant = false;
                     fh.score = pick.score;
                     fh.n_seeds = pick.n_seeds;
-                    fh.ref_start_q = (pick.ext_start + (1U << POS_SHIFT)) >> (POS_SHIFT + 1);
-                    fh.ref_span_q = ((pick.ext_end > pick.ext_start ? (pick.ext_end - pick.ext_start) : 0U) + (1U << POS_SHIFT)) >> (POS_SHIFT + 1);
+                    fh.ref_start_q = pick.ref_start >> POS_SHIFT;
+                    fh.ref_span_q = (pick.ref_end > pick.ref_start ? (pick.ref_end - pick.ref_start) : 0U) >> 4;
                     fh.start_bin = pick.start_bin;
                     fh.end_bin = pick.end_bin;
                     fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
@@ -982,7 +976,7 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                     } else {
                         uint32_t oe2 = get_uncond(pick_is_r1 ? 1 : 0, dense);
                         fh.ani_y4 = 2U * op.ooa2_y2;
-                        fh.ani_e4 = 2U * op.ooa2_e2 + oe2;
+                        fh.ani_e4 = 2U * (op.ooa2_e2 + oe2);
                         fh.ani_nd = (op.ooa2_e2 + oe2 + 1U) / 2U;
                     }
                 }

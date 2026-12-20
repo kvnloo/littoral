@@ -81,16 +81,6 @@ struct SketchEv {
 
 struct ShSkEv { uint64_t ev; uint32_t grp_id; uint8_t gb; };
 struct ShBinEv { uint64_t ev; uint32_t grp_id; };
-struct DyadEv { uint64_t k54; uint32_t g; uint32_t fsig_gb; };
-struct ShDyadEv { uint64_t k54; uint32_t g; uint32_t grp_id; uint32_t fsig_gb; };
-struct GSkEv {
-    uint64_t k54; uint32_t fsig_gb;
-    bool operator<(const GSkEv& o) const noexcept {
-        if (k54 != o.k54) return k54 < o.k54;
-        if ((fsig_gb >> 4) != (o.fsig_gb >> 4)) return (fsig_gb >> 4) < (o.fsig_gb >> 4);
-        return (fsig_gb & 15U) < (o.fsig_gb & 15U);
-    }
-};
 struct ShRawKey {
     uint64_t slot; uint32_t grp_id;
     bool operator==(const ShRawKey& o) const noexcept { return slot == o.slot && grp_id == o.grp_id; }
@@ -607,8 +597,6 @@ struct ThreadScratch {
     FlatShGrpTable sh_grps;
     std::vector<uint64_t> sketch_events;
     std::vector<ShSkEv> sketch_events_sh;
-    std::vector<DyadEv> dyad_events;
-    std::vector<ShDyadEv> dyad_events_sh;
     std::vector<uint64_t> spu_bin_events;
     std::vector<ShBinEv> bin_events_sh;
     // Per-thread EC accumulators (flat-arena, zero per-entry malloc).
@@ -824,24 +812,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
     const uint64_t thresh_base = threshold_from_frac(FRAC_BASE);
 
     std::vector<uint8_t> is_dense(ng, 0);
-    std::vector<uint64_t> ani_thresh_k54(ng, 0);
     std::vector<uint64_t> ani_thresh_raw(ng, 0);
-    std::vector<uint64_t> base_k54_max(ng, 0), init_k54_max(ng, 0), cur_k54_max(ng, 0);
-    std::vector<uint8_t> g_sk_shift(ng, 0);
     for (uint32_t g = 0; g < ng; ++g) {
         is_dense[g] = (idx.genomes[g].sample_frac >= 0.999) ? 1 : 0;
         ani_thresh_raw[g] = idx.genomes[g].ani_sketch_thresh;
-        ani_thresh_k54[g] = idx.genomes[g].ani_sketch_thresh >> KEY54_SHIFT;
-        base_k54_max[g] = idx.genomes[g].sample_thresh >> KEY54_SHIFT;
-        uint64_t nik = idx.genomes[g].n_indexed_keys;
-        if (idx.genomes[g].sketch_size > 0 && nik > idx.genomes[g].sketch_size) {
-            long double frac = std::min<long double>(1.0L, static_cast<long double>(TARGET_DYAD_SKETCH_SIZE) / static_cast<long double>(nik));
-            uint64_t cap_k = static_cast<uint64_t>(static_cast<long double>(base_k54_max[g]) * frac);
-            init_k54_max[g] = std::max(ani_thresh_k54[g], std::min(base_k54_max[g], cap_k));
-        } else {
-            init_k54_max[g] = ani_thresh_k54[g];
-        }
-        cur_k54_max[g] = init_k54_max[g];
     }
 
     double phred_lut[256];
@@ -935,24 +909,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
     size_t bin_sh_next_compact = BIN_EVENT_COMPACT;
     std::vector<uint32_t> raw_sk_hits(idx.hdr.total_sketch_hashes, 0U);
     std::unordered_map<pdetail::ShRawKey, uint32_t, pdetail::ShRawKeyHash> sh_raw_sk;
-    std::vector<std::vector<pdetail::GSkEv>> g_dyad_evs(ng);
-    std::vector<size_t> g_dyad_next_cmp(ng, DYAD_SKETCH_BUDGET + 1ULL);
-    std::vector<pdetail::ShDyadEv> dyad_events_sh;
-    size_t dyad_sh_next_cmp = 2000000ULL;
     auto inc_raw_sat = [](uint32_t& dst, uint32_t add) noexcept {
         uint64_t s = static_cast<uint64_t>(dst) + static_cast<uint64_t>(add);
         dst = (s >= static_cast<uint64_t>(UINT32_MAX)) ? UINT32_MAX : static_cast<uint32_t>(s);
-    };
-    auto find_fixed_slot = [&](uint32_t g, uint64_t k54) noexcept -> uint64_t {
-        const uint32_t sk_n = idx.genomes[g].sketch_size;
-        if (sk_n == 0 || k54 > ani_thresh_k54[g]) return UINT64_MAX;
-        const uint32_t* sk_arr = idx.sketch_hashes + idx.genomes[g].sketch_offset;
-        uint32_t suf = static_cast<uint32_t>(k54 & 0xFFFFFFFFULL);
-        auto it = std::lower_bound(sk_arr, sk_arr + sk_n, suf);
-        if (it != sk_arr + sk_n && *it == suf) {
-            return static_cast<uint64_t>(idx.genomes[g].sketch_offset) + static_cast<uint64_t>(it - sk_arr);
-        }
-        return UINT64_MAX;
     };
     const double occ_alpha0 = std::pow(SPECIES_ANI_CUTOFF, static_cast<double>(K_MER));
     auto bin_below_min_frac = [&](uint32_t g) noexcept -> bool {
@@ -1063,57 +1022,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
     std::vector<uint32_t> tmp_id_map;
     pdetail::EcKey amr_eck;
 
-    auto push_fixed_slot = [&](uint32_t g, uint64_t k54, uint32_t fsig28, uint8_t gb, std::vector<uint64_t>& dst) {
-        uint64_t slot = find_fixed_slot(g, k54);
-        if (slot != UINT64_MAX) {
-            if (gb < sketch_blk[slot]) sketch_blk[slot] = gb;
-            dst.push_back((slot << 28) | static_cast<uint64_t>(fsig28));
-        }
-    };
-    auto compact_dyad_g = [&](uint32_t g) {
-        auto& v = g_dyad_evs[g];
-        if (v.empty()) return;
-        std::sort(v.begin(), v.end());
-        size_t wi = 0;
-        for (size_t ri = 0; ri < v.size(); ++ri) {
-            if (wi == 0 || v[ri].k54 != v[wi - 1].k54 || (v[ri].fsig_gb >> 4) != (v[wi - 1].fsig_gb >> 4)) v[wi++] = v[ri];
-        }
-        v.resize(wi);
-        while (v.size() > DYAD_SKETCH_BUDGET && cur_k54_max[g] > ani_thresh_k54[g]) {
-            g_sk_shift[g] += 1;
-            uint64_t shifted = (g_sk_shift[g] >= 54U) ? 0ULL : (init_k54_max[g] >> g_sk_shift[g]);
-            uint64_t nt = std::max(ani_thresh_k54[g], shifted);
-            cur_k54_max[g] = nt;
-            size_t w2 = 0;
-            for (const auto& e : v) if (e.k54 <= nt) v[w2++] = e;
-            v.resize(w2);
-        }
-        if (cur_k54_max[g] <= ani_thresh_k54[g]) {
-            for (const auto& e : v) push_fixed_slot(g, e.k54, e.fsig_gb >> 4, static_cast<uint8_t>(e.fsig_gb & 15U), sketch_events);
-            std::vector<pdetail::GSkEv>().swap(v);
-            if (sketch_events.size() >= sk_next_compact) compact_sk();
-        } else {
-            g_dyad_next_cmp[g] = std::max<size_t>(DYAD_SKETCH_BUDGET + 1ULL, v.size() * 2ULL);
-        }
-    };
-    auto compact_dyad_sh = [&]() {
-        std::sort(dyad_events_sh.begin(), dyad_events_sh.end(), [](const pdetail::ShDyadEv& a, const pdetail::ShDyadEv& b) {
-            if (a.g != b.g) return a.g < b.g;
-            if (a.k54 != b.k54) return a.k54 < b.k54;
-            if ((a.fsig_gb >> 4) != (b.fsig_gb >> 4)) return (a.fsig_gb >> 4) < (b.fsig_gb >> 4);
-            if (a.grp_id != b.grp_id) return a.grp_id < b.grp_id;
-            return (a.fsig_gb & 15U) < (b.fsig_gb & 15U);
-        });
-        size_t wi = 0;
-        for (size_t ri = 0; ri < dyad_events_sh.size(); ++ri) {
-            const auto& x = dyad_events_sh[ri];
-            if (x.k54 > cur_k54_max[x.g]) continue;
-            if (wi == 0 || x.g != dyad_events_sh[wi - 1].g || x.k54 != dyad_events_sh[wi - 1].k54 ||
-                (x.fsig_gb >> 4) != (dyad_events_sh[wi - 1].fsig_gb >> 4) || x.grp_id != dyad_events_sh[wi - 1].grp_id) dyad_events_sh[wi++] = x;
-        }
-        dyad_events_sh.resize(wi);
-        dyad_sh_next_cmp = std::max<size_t>(2000000ULL, wi * 2ULL);
-    };
     auto flush_ts_shared = [&](pdetail::ThreadScratch& ts, bool drop_bufs) {
         if (!ts.sh_grps.groups.empty()) {
             ts.sh_grps.merge_into(sh_grps, tmp_id_map);
@@ -1121,14 +1029,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 uint32_t mg = tmp_id_map[se.grp_id];
                 sketch_events_sh.push_back({se.ev, mg, se.gb});
                 inc_raw_sat(sh_raw_sk[{se.ev >> 28, mg}], 1U);
-            }
-            for (const auto& de : ts.dyad_events_sh) {
-                uint32_t mg = tmp_id_map[de.grp_id];
-                if (de.k54 <= ani_thresh_k54[de.g]) {
-                    uint64_t slt = find_fixed_slot(de.g, de.k54);
-                    if (slt != UINT64_MAX) inc_raw_sat(sh_raw_sk[{slt, mg}], 1U);
-                }
-                if (de.k54 <= cur_k54_max[de.g]) dyad_events_sh.push_back({de.k54, de.g, mg, de.fsig_gb});
             }
             for (const auto& be : ts.bin_events_sh) {
                 uint32_t gg = static_cast<uint32_t>(be.ev >> 44);
@@ -1140,19 +1040,15 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 ts.sh_grps.clear_and_free();
                 std::vector<pdetail::ShSkEv>().swap(ts.sketch_events_sh);
                 std::vector<pdetail::ShBinEv>().swap(ts.bin_events_sh);
-                std::vector<pdetail::ShDyadEv>().swap(ts.dyad_events_sh);
             } else {
                 ts.sh_grps.clear_reuse();
                 ts.sketch_events_sh.clear();
                 ts.bin_events_sh.clear();
-                ts.dyad_events_sh.clear();
                 if (ts.sketch_events_sh.capacity() > 32768U) std::vector<pdetail::ShSkEv>().swap(ts.sketch_events_sh);
                 if (ts.bin_events_sh.capacity() > 32768U) std::vector<pdetail::ShBinEv>().swap(ts.bin_events_sh);
-                if (ts.dyad_events_sh.capacity() > 32768U) std::vector<pdetail::ShDyadEv>().swap(ts.dyad_events_sh);
             }
             if (sketch_events_sh.size() >= sk_sh_next_compact) compact_sk_sh();
             if (bin_events_sh.size() >= bin_sh_next_compact) compact_bin_sh();
-            if (dyad_events_sh.size() >= dyad_sh_next_cmp) compact_dyad_sh();
         }
     };
     auto flush_ts_sk = [&](pdetail::ThreadScratch& ts, bool drop_bufs) {
@@ -1165,28 +1061,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 if (ts.sketch_events.capacity() > 65536U) std::vector<uint64_t>().swap(ts.sketch_events);
             }
             if (sketch_events.size() >= sk_next_compact) compact_sk();
-        }
-        if (!ts.dyad_events.empty()) {
-            for (const auto& de : ts.dyad_events) {
-                uint32_t g = de.g;
-                if (de.k54 <= ani_thresh_k54[g]) {
-                    uint64_t slt = find_fixed_slot(g, de.k54);
-                    if (slt != UINT64_MAX) inc_raw_sat(raw_sk_hits[slt], 1U);
-                }
-                if (de.k54 > cur_k54_max[g]) continue;
-                if (cur_k54_max[g] <= ani_thresh_k54[g]) {
-                    push_fixed_slot(g, de.k54, de.fsig_gb >> 4, static_cast<uint8_t>(de.fsig_gb & 15U), sketch_events);
-                    if (sketch_events.size() >= sk_next_compact) compact_sk();
-                } else {
-                    g_dyad_evs[g].push_back({de.k54, de.fsig_gb});
-                    if (g_dyad_evs[g].size() >= g_dyad_next_cmp[g]) compact_dyad_g(g);
-                }
-            }
-            if (drop_bufs) std::vector<pdetail::DyadEv>().swap(ts.dyad_events);
-            else {
-                ts.dyad_events.clear();
-                if (ts.dyad_events.capacity() > 65536U) std::vector<pdetail::DyadEv>().swap(ts.dyad_events);
-            }
         }
     };
     auto flush_ts_bin = [&](pdetail::ThreadScratch& ts, bool drop_bufs) {
@@ -1490,43 +1364,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
                                     uint32_t g = h.entity_id;
                                     const uint32_t sk_n = idx.genomes[g].sketch_size;
                                     if (sk_n == 0) continue;
-                                    const uint64_t kmax = cur_k54_max[g];
                                     const uint64_t fsig28 = pdetail::sig_hash(h.ref_start_q, h.ref_span_q) & 0x0FFFFFFFULL;
                                     uint32_t mb = std::min<uint32_t>(h.mid_bin, idx.genomes[g].n_bins_total - 1);
                                     const uint8_t gb = static_cast<uint8_t>((mb * 16U) / std::max<uint32_t>(1U, idx.genomes[g].n_bins_total));
-                                    if (kmax > ani_thresh_k54[g]) {
-                                        const uint32_t fg = static_cast<uint32_t>((fsig28 << 4) | gb);
-                                        auto emit_rc_dyad = [&](const ReadChain& rc, const std::vector<Syncmer>& sv, const ChainScratch& cs) {
-                                            if (rc.has_tb == 2) {
-                                                if (rc.tb_begin < sv.size()) {
-                                                    uint64_t k54 = sv[rc.tb_begin].hash >> KEY54_SHIFT;
-                                                    if (k54 <= kmax) {
-                                                        if (is_sp_uniq) ts.dyad_events.push_back({k54, g, fg});
-                                                        else ts.dyad_events_sh.push_back({k54, g, cur_grp_id, fg});
-                                                    }
-                                                }
-                                            } else if (rc.has_tb == 1) {
-                                                for (uint32_t ti = 0; ti < rc.tb_len; ++ti) {
-                                                    uint32_t si = cs.tb_sync_idx[rc.tb_begin + ti];
-                                                    if (si < sv.size()) {
-                                                        uint64_t k54 = sv[si].hash >> KEY54_SHIFT;
-                                                        if (k54 <= kmax) {
-                                                            if (is_sp_uniq) ts.dyad_events.push_back({k54, g, fg});
-                                                            else ts.dyad_events_sh.push_back({k54, g, cur_grp_id, fg});
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        };
-                                        if (h.concordant) {
-                                            emit_rc_dyad(ts.cs1.chains[h.c1_idx], ts.s1[k], ts.cs1);
-                                            emit_rc_dyad(ts.cs2.chains[h.c2_idx], ts.s2[k], ts.cs2);
-                                        } else if (h.pick_is_r1) {
-                                            emit_rc_dyad(ts.cs1.chains[h.c1_idx], ts.s1[k], ts.cs1);
-                                        } else {
-                                            emit_rc_dyad(ts.cs2.chains[h.c2_idx], ts.s2[k], ts.cs2);
-                                        }
-                                    } else if (h.sketch_end > h.sketch_begin && !ts.tmp_sk.empty()) {
+                                    if (h.sketch_end > h.sketch_begin && !ts.tmp_sk.empty()) {
                                         const uint32_t* sk_arr = idx.sketch_hashes + idx.genomes[g].sketch_offset;
                                         for (uint32_t u = h.sketch_begin; u < h.sketch_end; ++u) {
                                             uint32_t suf = ts.tmp_sk[u];
@@ -1865,9 +1706,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
             }
             if (ts.rq.capacity() > 65536U) std::vector<RadixQueryItem>().swap(ts.rq);
             if (ts.bloom_q.capacity() > 65536U) std::vector<pdetail::BloomQueryItem>().swap(ts.bloom_q);
-            if (ts.sketch_events.size() + ts.dyad_events.size() >= 32768U) flush_ts_sk(ts, false);
+            if (ts.sketch_events.size() >= 32768U) flush_ts_sk(ts, false);
             if (ts.spu_bin_events.size() >= 32768U) flush_ts_bin(ts, false);
-            if (ts.sketch_events_sh.size() + ts.bin_events_sh.size() + ts.dyad_events_sh.size() >= 16384U || ts.sh_grps.groups.size() >= 2048U) {
+            if (ts.sketch_events_sh.size() + ts.bin_events_sh.size() >= 16384U || ts.sh_grps.groups.size() >= 2048U) {
                 flush_ts_shared(ts, false);
             }
             if (ts.local_ec.entries.size() >= 8192U || ts.local_ec.pool.size() >= 131072U) {
@@ -2110,22 +1951,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
     }
     sh_grps.clear_and_free();
 
-    for (uint32_t g = 0; g < ng; ++g) if (!g_dyad_evs[g].empty()) compact_dyad_g(g);
-    if (!dyad_events_sh.empty()) {
-        for (const auto& de : dyad_events_sh) {
-            uint32_t win = sh_win_sp[de.grp_id];
-            if (win == UINT32_MAX || de.g >= ng || idx.genomes[de.g].species_idx != win || de.k54 > cur_k54_max[de.g]) continue;
-            if (cur_k54_max[de.g] <= ani_thresh_k54[de.g]) {
-                push_fixed_slot(de.g, de.k54, de.fsig_gb >> 4, static_cast<uint8_t>(de.fsig_gb & 15U), sketch_events);
-                if (sketch_events.size() >= sk_next_compact) compact_sk();
-            } else {
-                g_dyad_evs[de.g].push_back({de.k54, de.fsig_gb});
-                if (g_dyad_evs[de.g].size() >= g_dyad_next_cmp[de.g]) compact_dyad_g(de.g);
-            }
-        }
-        std::vector<pdetail::ShDyadEv>().swap(dyad_events_sh);
-        for (uint32_t g = 0; g < ng; ++g) if (!g_dyad_evs[g].empty()) compact_dyad_g(g);
-    }
     if (!sh_raw_sk.empty()) {
         std::vector<uint64_t> sk_off_ends_r(ng, 0ULL);
         for (uint32_t g = 0; g < ng; ++g) sk_off_ends_r[g] = static_cast<uint64_t>(idx.genomes[g].sketch_offset) + static_cast<uint64_t>(idx.genomes[g].sketch_size);
@@ -2209,65 +2034,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
         const uint32_t* use_sk_h = (sk_sz > 0 ? sketch_hits.data() + sk_off : nullptr);
         const uint8_t* use_sk_b = (sk_sz > 0 ? sketch_blk.data() + sk_off : nullptr);
         uint32_t use_sk_sz = sk_sz;
-        uint32_t use_sk_len = UINT32_MAX;
         const uint32_t sp = idx.genomes[g].species_idx;
-        if (sk_sz > 0 && cur_k54_max[g] > ani_thresh_k54[g]) {
-            const auto& dv = g_dyad_evs[g];
-            sk_h_own.clear(); sk_b_own.clear();
-            const bool has_out = !sp_outrankers[sp].empty();
-            size_t di = 0, dn = dv.size();
-            while (di < dn) {
-                uint64_t k54 = dv[di].k54;
-                uint8_t gb = static_cast<uint8_t>(dv[di].fsig_gb & 15U);
-                size_t dj = di + 1;
-                while (dj < dn && dv[dj].k54 == k54) {
-                    uint8_t g2b = static_cast<uint8_t>(dv[dj].fsig_gb & 15U);
-                    if (g2b < gb) gb = g2b;
-                    ++dj;
-                }
-                bool masked = false;
-                if (has_out) {
-                    const uint64_t* ptr = nullptr; uint32_t cnt = 0; uint64_t ibuf = 0;
-                    if (idx.main_tbl.lookup(k54 << KEY54_SHIFT, ptr, cnt, ibuf)) {
-                        for (uint32_t ci = 0; ci < cnt; ++ci) {
-                            uint64_t pv = ptr[ci];
-                            if (post_is_decoy(pv)) continue;
-                            uint32_t sp2 = idx.genomes[post_entity(pv)].species_idx;
-                            if (std::binary_search(sp_outrankers[sp].begin(), sp_outrankers[sp].end(), sp2)) { masked = true; break; }
-                        }
-                    }
-                }
-                if (!masked) { sk_h_own.push_back(static_cast<uint32_t>(dj - di)); sk_b_own.push_back(gb); }
-                di = dj;
-            }
-            double m_tot = (cur_k54_max[g] == base_k54_max[g])
-                ? static_cast<double>(idx.genomes[g].n_indexed_keys)
-                : static_cast<double>(idx.genomes[g].n_indexed_keys) * (static_cast<double>(cur_k54_max[g] + 1ULL) / static_cast<double>(base_k54_max[g] + 1ULL));
-            if (has_out && sk_h_own.size() >= 16U) {
-                sk_mask.assign(sk_sz, 0U);
-                const uint32_t* a = idx.sketch_hashes + sk_off;
-                for (uint32_t sp2 : sp_outrankers[sp]) {
-                    for (uint32_t g2 : sp_members[sp2]) {
-                        if (g_raw_best[g2] == 0 || idx.genomes[g2].sketch_size == 0) continue;
-                        const uint32_t* b = idx.sketch_hashes + idx.genomes[g2].sketch_offset;
-                        const uint32_t nb2 = idx.genomes[g2].sketch_size;
-                        uint32_t ia = 0, ib = 0;
-                        while (ia < sk_sz && ib < nb2) {
-                            if (a[ia] == b[ib]) { sk_mask[ia] = 1U; ++ia; ++ib; }
-                            else if (a[ia] < b[ib]) ++ia;
-                            else ++ib;
-                        }
-                    }
-                }
-                uint32_t n_own = 0;
-                for (uint32_t u = 0; u < sk_sz; ++u) if (!sk_mask[u]) ++n_own;
-                m_tot *= static_cast<double>(n_own) / static_cast<double>(sk_sz);
-            }
-            use_sk_sz = static_cast<uint32_t>(std::max<int64_t>(static_cast<int64_t>(sk_h_own.size()), std::llround(m_tot)));
-            use_sk_len = static_cast<uint32_t>(sk_h_own.size());
-            use_sk_h = sk_h_own.empty() ? nullptr : sk_h_own.data();
-            use_sk_b = sk_b_own.empty() ? nullptr : sk_b_own.data();
-        } else if (sk_sz >= 16U && !sp_outrankers[sp].empty()) {
+        if (sk_sz >= 16U && !sp_outrankers[sp].empty()) {
             uint32_t nz_raw = 0;
             for (uint32_t u = 0; u < sk_sz; ++u) if (sketch_hits[sk_off + u] > 0) ++nz_raw;
             if (nz_raw >= 16U) {
@@ -2305,22 +2073,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
                                        static_cast<double>(g_sum_n[g]), static_cast<double>(g_sum_e[g]),
                                        static_cast<double>(g_n_chains[g]),
                                        use_sk_h, use_sk_b,
-                                       use_sk_sz, eps_g, K_MER, ANI_Z_95, ALPHA_FDR, use_sk_len, g_ooa_nd[g]);
+                                       use_sk_sz, eps_g, K_MER, ANI_Z_95, ALPHA_FDR, g_ooa_nd[g]);
         g_ani[g].ani = ad.ani; g_ani[g].se = ad.se;
         g_ani_ooa[g] = ad.ani_ooa; g_ani_jack[g] = ad.ani_jack; g_se_jack[g] = ad.se_jack;
         if (sk_sz >= 16U) {
             const uint32_t* uniq_ptr = sketch_hits.data() + sk_off;
-            std::vector<uint32_t> dyad_u_fixed;
-            if (cur_k54_max[g] > ani_thresh_k54[g] && !g_dyad_evs[g].empty()) {
-                dyad_u_fixed.assign(sk_sz, 0U);
-                for (const auto& e : g_dyad_evs[g]) {
-                    if (e.k54 <= ani_thresh_k54[g]) {
-                        uint64_t slt = find_fixed_slot(g, e.k54);
-                        if (slt != UINT64_MAX) dyad_u_fixed[static_cast<size_t>(slt - sk_off)] += 1U;
-                    }
-                }
-                uniq_ptr = dyad_u_fixed.data();
-            }
             if (!sp_outrankers[sp].empty() && sk_mask.size() == sk_sz) {
                 sk_h_own.clear();
                 std::vector<uint32_t> sk_r_own;
@@ -2336,7 +2093,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
     }
     idx.invalidate_main_table();
     std::vector<uint32_t>().swap(sketch_hits);
-    std::vector<std::vector<pdetail::GSkEv>>().swap(g_dyad_evs);
     std::vector<uint32_t>().swap(raw_sk_hits);
     std::vector<uint8_t>().swap(sketch_blk);
 

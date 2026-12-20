@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.1] — 2026-12-20
+
+Surgical pure put-back bug-fix release reverting five `v0.3.0` changes back to `v0.2.0` behavior (`src/` diff `+38 / -276` lines, net `-238`; zero new features or heuristic constants; `FORMAT_VERSION = 2` `.lit` indexes byte-identical to `v0.2.0` and `v0.3.0`; locked GCC/OpenMP/zlib-ng binary SHA-256 `d89bf582678f70e46820cff5f08247290f593ec9b48cb33493dd09daef707d38`).
+
+### Fixed
+- **Depth-band ANI collapse (~60–720 reads; R1 + R4):** Removed the `v0.3.0` adaptive dyadic sketch (`TARGET_DYAD_SKETCH_SIZE`, `DYAD_SKETCH_BUDGET`, `dyad_events`, `g_dyad_evs`, and unused `use_sk_len`/`sk_len`) back to `v0.2.0`'s fixed 4,096-hash sketch, and restored `ref_start >> POS_SHIFT` (8 bp) and `(ref_end - ref_start) >> 4` (16 bp) fragment deduplication quantization (keeping extrapolated `ext_start`/`ext_end` solely for `mates_ov` and tie-breaking). On `titrate_10m_100p`, *K. pneumoniae* (`573`) recovers from dropped (`0.85977`, `3/4`) to called (`1.00000`, `4/4`); `hop_0p01pct` recovers `573` (`[287, 573, 1280]`); `cami2_patmg_clinical` rises from `8` to `31` (`18/18` of `v0.2.0`, `31/31` confirmed by competitive `minimap2` vs. 87 species).
+- **Leave-species-out sister-species false call (R5):** Excluded single-anchor (`n_seeds == 1`) chains from `sketch_pool` (keeping inline `has_tb = 2` traceback for OOA trials). Held-out *N. lactamica* (`ERR026502`) no longer calls *N. meningitidis* (`487`); same-genus LSO sister false positives drop from `3/8` to `2/8` on `bb_clinical_lso` with `0` calls below `0.90` ANI.
+- **Depth-ladder parity (R6 + R8):** Restored `v0.2.0`'s discordant `(>= 2, 0)` OOA denominator `fh.ani_e4 = 2U * (op.ooa2_e2 + oe2)` (matching `other_i >= 0` so `ani_y4 <= ani_e4` always holds) and `v0.2.0`'s one-sided `Z_99 = 2.3263478740408408` Fisher-SE tail check in `estimate_ani_dual` (retaining `dtp_tail_log_glrt` inside `dtp_occupancy_log_glrt`). Absent *L. innocua* returns to `17/37` (`0/17` at `>= 3,000` pairs, matching `v0.2.0`); absent *S. enterica* improves to `3/37` (`< 4/37` in `v0.2.0`/`v0.3.0`); `strain_90_10` returns to `1` called species.
+
+### Added / Changed
+- **Permanent regression tests (`tests/test_v031_regressions.py`, now 44 tests across 8 files):** Added (1) 25–1,000-pair depth-monotonicity ladder with 30% 3'-trimmed PCR duplicates (declared `alpha = 0.01`, `z = 1.6448536`, step guard `0.02`; fails on `v0.3.0`), (2) mosaic ~92.8%-ANI `2x100 bp` sister-species containment test (fails on `v0.3.0` AND when R5 alone is undone), and (3) discordant PE OOA denominator `ani_y4 <= ani_e4` C++ invariant test.
+- **Query RSS & build timings:** Queries run `1.1x–1.8x` faster than `v0.2.0` with lower peak RSS on 11 of 12 benchmarked runs (up to `−739 MB`; `+2 MB` on 100-pair spike-in). Paired 3-repeat warm-cache `v0.3.0` vs. `v0.3.1` builds: `9.95 -> 9.93 s`, `24.27 -> 23.94 s`, `82.65 -> 83.38 s` (all byte-identical).
+- **Constant-cliff ledger:** `9` open constant-cliff rows remaining (`TARGET_DYAD_SKETCH_SIZE` and `DYAD_SKETCH_BUDGET` removed; restored `DISCORDANT_UNPAIRED_OOA_WEIGHT` added back as an open cliff) plus `1` accepted declared error-rate level (`ALPHA_FDR = 0.01`; note `Z_99` was restored and stays hard-coded until `--alpha` in `v0.4.0`).
+
 All notable changes to `littoral` are documented in this file.
 
 ## [0.3.0] — 2026-12-19

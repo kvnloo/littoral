@@ -194,9 +194,11 @@ public:
         unsigned char magic[2] = {0, 0};
         size_t n = 0;
         while (n < 2) {
+            const size_t want = 2 - n;
             errno = 0;
-            size_t got = std::fread(magic + n, 1, 2 - n, fp_);
-            if (got == 0) {
+            const size_t got = std::fread(magic + n, 1, want, fp_);
+            n += got;
+            if (got < want) {
                 if (std::ferror(fp_)) {
                     if (errno == EINTR) {
                         std::clearerr(fp_);
@@ -208,7 +210,6 @@ public:
                 }
                 break;
             }
-            n += got;
         }
         if (n == 2 && magic[0] == 0x1f && magic[1] == 0x8b) {
             is_gz_ = true;

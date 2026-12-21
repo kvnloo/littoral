@@ -192,8 +192,19 @@ public:
         #endif
         std::setvbuf(fp_, nullptr, _IONBF, 0);
         unsigned char magic[2] = {0, 0};
-        size_t n = std::fread(magic, 1, 2, fp_);
-        std::rewind(fp_);
+        size_t n = 0;
+        while (n < 2) {
+            size_t got = std::fread(magic + n, 1, 2 - n, fp_);
+            if (got == 0) {
+                if (std::ferror(fp_)) {
+                    err = "read error: " + path;
+                    close();
+                    return false;
+                }
+                break;
+            }
+            n += got;
+        }
         if (n == 2 && magic[0] == 0x1f && magic[1] == 0x8b) {
             is_gz_ = true;
             std::memset(&zs_, 0, sizeof(zs_));
@@ -208,11 +219,21 @@ public:
             close();
             return false;
         }
-        if (is_gz_) in_buf_.resize(1 << 20);
-        else in_buf_.clear();
-        out_buf_.clear();
-        pos_ = 0;
-        len_ = 0;
+        if (is_gz_) {
+            in_buf_.resize(1 << 20);
+            in_buf_[0] = magic[0];
+            in_buf_[1] = magic[1];
+            zs_.next_in = in_buf_.data();
+            zs_.avail_in = 2;
+            out_buf_.clear();
+            pos_ = 0;
+            len_ = 0;
+        } else {
+            in_buf_.clear();
+            out_buf_.assign(reinterpret_cast<const char*>(magic), reinterpret_cast<const char*>(magic) + n);
+            pos_ = 0;
+            len_ = n;
+        }
         eof_ = false;
         has_err_ = false;
         return true;
@@ -343,7 +364,7 @@ private:
     bool refill(std::string& err) {
         pos_ = 0;
         len_ = 0;
-        if (out_buf_.empty()) out_buf_.resize(1 << 21);
+        if (out_buf_.size() < (1u << 21)) out_buf_.resize(1u << 21);
         size_t got = 0;
         if (!read_chunk(out_buf_.data(), out_buf_.size(), got, err)) return false;
         len_ = got;

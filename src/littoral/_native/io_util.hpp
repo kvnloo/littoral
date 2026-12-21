@@ -194,10 +194,15 @@ public:
         unsigned char magic[2] = {0, 0};
         size_t n = 0;
         while (n < 2) {
+            errno = 0;
             size_t got = std::fread(magic + n, 1, 2 - n, fp_);
             if (got == 0) {
                 if (std::ferror(fp_)) {
-                    err = "read error: " + path;
+                    if (errno == EINTR) {
+                        std::clearerr(fp_);
+                        continue;
+                    }
+                    err = "read error: " + path + ": " + std::strerror(errno);
                     close();
                     return false;
                 }
@@ -582,15 +587,28 @@ public:
         if (mode_ == 1) return true;
         if (mode_ == 2) return false;
         char buf[4096];
-        size_t got = 0;
-        if (!lr_.read_chunk(buf, sizeof(buf), got, err)) { has_err_ = true; return false; }
-        bool was_eof = lr_.is_eof();
-        if (got > 0) lr_.seed_unconsumed(buf, got, was_eof);
-        for (size_t i = 0; i < got; ++i) {
-            if (buf[i] == '\n' || buf[i] == '\r') continue;
-            return buf[i] == '@';
+        size_t total = 0;
+        bool is_fq = false;
+        bool found = false;
+        while (total < sizeof(buf)) {
+            size_t got = 0;
+            if (!lr_.read_chunk(buf + total, sizeof(buf) - total, got, err)) {
+                has_err_ = true;
+                return false;
+            }
+            if (got == 0) break;
+            for (size_t i = total; i < total + got; ++i) {
+                if (buf[i] == '\n' || buf[i] == '\r') continue;
+                is_fq = (buf[i] == '@');
+                found = true;
+                break;
+            }
+            total += got;
+            if (found) break;
         }
-        return false;
+        bool was_eof = lr_.is_eof();
+        if (total > 0) lr_.seed_unconsumed(buf, total, was_eof);
+        return is_fq;
     }
     bool read_raw_chunk(char* dst, size_t cap, size_t& got, bool& out_eof, std::string& err) {
         bool ok = lr_.read_chunk(dst, cap, got, err);

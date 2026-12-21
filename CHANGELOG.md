@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Single-pass non-seekable FIFO/pipe inputs (PR #13):** Plain and gzipped FASTQ/FASTA FIFOs now stream single-pass without `rewind()` in `StrictLineReader` (`io_util.hpp`); `--index-mode stream` automatically takes the chunked-striped fallback for non-regular inputs (while `--emit-reads`/`--emit-unclassified` with `stream` still require regular seekable files).
+
 ## [0.4.1] — 2026-12-21
 
 ### Added

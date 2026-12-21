@@ -14,6 +14,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install native gzip libraries and build zlib-ng 2.3.3 (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev pkg-config cmake curl
+          curl -fsSL https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz | tar -xz -C /tmp
+          cmake -S /tmp/zlib-ng-2.3.3 -B /tmp/zlib-ng-build -DCMAKE_BUILD_TYPE=Release -DZLIB_COMPAT=OFF -DZLIB_ENABLE_TESTS=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/zlib-ng-build -j"$(nproc)"
+          sudo cmake --install /tmp/zlib-ng-build
+          sudo ldconfig
+          rm -rf /tmp/zlib-ng-2.3.3 /tmp/zlib-ng-build
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -21,6 +31,22 @@ jobs:
       - run: python3 -m pip install -e ".[dev]"
       - run: littoral build-native
       - run: littoral --version
+      - name: Verify zlib-ng symbol linkage (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          BIN=$(python3 -c "import littoral; print(littoral.get_binary())")
+          nm -D "$BIN" | grep -q zng_inflate
       - run: pytest -v
+      - name: Verify standard zlib fallback build
+        env:
+          LITTORAL_NO_ZLIB_NG: "1"
+        run: |
+          littoral build-native --force
+          BIN=$(python3 -c "import littoral; print(littoral.get_binary())")
+          if [ "$(uname -s)" = "Linux" ]; then
+            if nm -D "$BIN" | grep -q zng_inflate; then exit 1; fi
+          fi
+          littoral --version
+          pytest -q tests/test_fifo_non_seekable_inputs.py tests/test_v060_polish.py
       - run: python3 -W error -m build --sdist
       - run: twine check --strict dist/*

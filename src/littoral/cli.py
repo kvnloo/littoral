@@ -20,11 +20,13 @@ def _print_help() -> None:
         "  littoral build --manifest <genomes.tsv> --taxonomy <taxonomy.tsv> --out <index> "
         "[--host <fa1,fa2>] [--amr <amr.fa>] [--query-side-decoys] [--threads N]\n"
         "  littoral profile --index <index> --r1 <r1.fq[.gz]> [--r2 <r2.fq[.gz]>] "
-        "--out-dir <dir> [--threads N] [--alpha F] [--alpha-rank F] [--index-mode auto|mmap|stream] [--emit-unclassified] [--emit-reads]\n"
+        "--out-dir <dir> [--threads N] [--alpha F] [--alpha-rank F] [--min-raw-uniformity F] [--index-mode auto|mmap|stream] [--emit-unclassified] [--emit-reads]\n"
         "  littoral classify ...   (alias for `profile --emit-reads`)\n"
         "  littoral rescue --unclassified <fq.gz> --db <targets.pxdb> --out <hits.tsv> "
         "[--device auto|cuda|cpu] [--model-dir <dir>]\n"
-        "  littoral build-native [--force] [--out <path>]"
+        "  littoral build-native [--force] [--out <path>]\n"
+        "Note: --query-side-decoys uses independent query-side complemented decoys; outputs are not\n"
+        "      guaranteed byte-identical to stored-decoy indexes (mmap == stream remains byte-identical)."
     )
 
 

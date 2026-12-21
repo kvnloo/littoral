@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import resource
 import signal
 import stat
 import struct
@@ -270,3 +271,45 @@ def test_index_mode_stripe_rejected_and_enospc_clean_exit(tmp_path: Path):
     ro_tmp.chmod(0o755)
     assert r_ro.returncode >= 0, f"Crashed with signal {-r_ro.returncode}: {r_ro.stderr}"
     assert list(ro_tmp.iterdir()) == [], f"Leftover temp files in ro_tmp: {list(ro_tmp.iterdir())}"
+    # 2. Forced-spill EFBIG under RLIMIT_FSIZE=16 KiB with SIGXFSZ ignored must exit 2 with 0 leftover TSVs/spools
+    if hasattr(resource, "RLIMIT_FSIZE") and hasattr(signal, "SIGXFSZ"):
+        ef_harness = r'''
+#include "profiler.hpp"
+#include <cstdlib>
+int main(int argc, char** argv) {
+    if (argc < 5) return 99;
+    litd::ProfileConfig cfg;
+    cfg.index_path = argv[1];
+    cfg.r1_path = argv[2];
+    cfg.out_dir = argv[3];
+    cfg.threads = 2;
+    cfg.index_mode = litd::IndexMode::STREAM;
+    cfg.stripe_ram_budget = static_cast<size_t>(std::strtoull(argv[4], nullptr, 10));
+    return litd::profile_reads(cfg);
+}
+'''
+        ef_exe = _build_cpp(tmp_path, "c2_efbig_harness", ef_harness)
+        sp_ef = tmp_path / "sp_efbig"
+        sp_ef.mkdir()
+        od_ef = tmp_path / "od_efbig"
+        od_ef.mkdir()
+        # Generate 12,000 unique reads (~200k syncmers ~ 1.6 MiB > 1 MiB stripe_ram_budget) so key-only stream
+        # spills well past RLIMIT_FSIZE=16 KiB and exits 2 cleanly on EFBIG with 0 leftover TSVs/spools.
+        rng_fq = make_random_genome(1_850_000, seed=7701)
+        fq_big = tmp_path / "r_big.fq"
+        fq_big.write_text("".join(f"@rb{i}\n{rng_fq[i*150:i*150+150]}\n+\n{'I'*150}\n" for i in range(12000)))
+
+        def _lim_fsize():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (16384, 16384))
+
+        r_ef = subprocess.run(
+            [str(ef_exe), str(idx), str(fq_big), str(od_ef), str(1 << 20)],
+            env=dict(os.environ, TMPDIR=str(sp_ef)),
+            preexec_fn=_lim_fsize,
+            capture_output=True,
+            text=True,
+        )
+        assert r_ef.returncode == 2, (r_ef.returncode, r_ef.stderr)
+        assert list(od_ef.glob("*.tsv")) == [], f"Leftover TSVs after EFBIG: {list(od_ef.glob('*.tsv'))}"
+        assert list(sp_ef.iterdir()) == [], f"Leftover temp files after EFBIG: {list(sp_ef.iterdir())}"

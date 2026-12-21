@@ -45,6 +45,7 @@ struct ReadChain {
     uint32_t entity_key; // (is_decoy << 31) | entity_id
     uint8_t orient;      // 0=fwd, 1=rev
     uint8_t has_tb;      // 1 if multi-anchor target chain recorded traceback for lazy OOA
+    uint8_t is_intra_repeat; // 1 if >= half of chain's syncmers also hit non-adjacent bin(s) on same genome
     uint16_t start_bin;
     uint16_t end_bin;
     uint16_t pad2;       // sketch count in sketch_pool
@@ -89,6 +90,7 @@ struct FragHit {
     int32_t c1_idx;
     int32_t c2_idx;
     uint8_t pick_is_r1;
+    uint8_t is_intra_repeat = 0;
 };
 
 struct ChainScratch {
@@ -104,6 +106,8 @@ struct ChainScratch {
     std::vector<uint32_t> sketch_pool; // stores (syncmer key suffix) for traceback
     std::vector<std::pair<uint32_t, uint32_t>> chain_anchor_spans; // indices into traceback
     std::vector<uint32_t> tb_sync_idx;
+    std::vector<uint8_t> rep_mark;
+    std::vector<uint32_t> rep_touched;
     std::vector<uint32_t> hit_mark;
     uint32_t hit_gen = 0;
 };
@@ -439,8 +443,61 @@ inline void chain_read_anchors_span(ChainScratch& sc,
             rc.pad2 = static_cast<uint16_t>(std::min<size_t>(cnt, 65535));
         }
 
+        rc.is_intra_repeat = 0;
         sc.chains.push_back(rc);
         i = j;
+    }
+
+    // Zero-constant intragenomic multi-locus repeat detection (both strands of each genome):
+    // A chain is an intragenomic multi-copy repeat iff >= half of the read's syncmers hitting
+    // that genome inside [start_bin, end_bin] also hit a non-adjacent bin outside [start_bin-1, end_bin+1].
+    if (!sc.chains.empty() && na >= 2) {
+        if (sc.rep_mark.size() < syncs.size()) sc.rep_mark.assign(syncs.size(), 0U);
+        size_t gi = 0, ci = 0;
+        while (gi < na && ci < sc.chains.size()) {
+            const uint32_t gk = anc_data[gi].key >> 1; // (is_decoy << 30) | eid (both strands adjacent)
+            size_t gj = gi + 1;
+            while (gj < na && (anc_data[gj].key >> 1) == gk) ++gj;
+            while (ci < sc.chains.size()) {
+                const uint32_t ceid = sc.chains[ci].entity_key & 0x7FFFFFFFU;
+                const uint32_t cdec = sc.chains[ci].entity_key >> 31;
+                const uint32_t cgk = (cdec << 30) | ceid;
+                if (cgk < gk) { ++ci; continue; }
+                if (cgk > gk) break;
+                auto& rc = sc.chains[ci];
+                constexpr uint32_t INTRA_REPEAT_BIN_PAD = 1U;
+                const uint32_t blo = (rc.start_bin > INTRA_REPEAT_BIN_PAD) ? (rc.start_bin - INTRA_REPEAT_BIN_PAD) : 0U;
+                const uint32_t bhi = static_cast<uint32_t>(rc.end_bin) + INTRA_REPEAT_BIN_PAD;
+                bool has_out = false;
+                for (size_t u = gi; u < gj; ++u) {
+                    const uint32_t b = anc_data[u].bin_id;
+                    if (b < blo || b > bhi) { has_out = true; break; }
+                }
+                if (has_out) {
+                    sc.rep_touched.clear();
+                    for (size_t u = gi; u < gj; ++u) {
+                        const uint32_t si = anc_data[u].sync_idx;
+                        if (si >= syncs.size()) continue;
+                        const uint32_t b = anc_data[u].bin_id;
+                        uint8_t bit = (b >= rc.start_bin && b <= rc.end_bin) ? 1U : ((b < blo || b > bhi) ? 2U : 0U);
+                        if (bit != 0U) {
+                            if (sc.rep_mark[si] == 0U) sc.rep_touched.push_back(si);
+                            sc.rep_mark[si] |= bit;
+                        }
+                    }
+                    uint32_t n_in = 0, n_both = 0;
+                    for (uint32_t si : sc.rep_touched) {
+                        const uint8_t m = sc.rep_mark[si];
+                        if (m & 1U) { ++n_in; if (m & 2U) ++n_both; }
+                        sc.rep_mark[si] = 0U;
+                    }
+                    constexpr double INTRA_REPEAT_FRAC = 0.5;
+                    if (n_in > 0U && static_cast<double>(n_both) >= INTRA_REPEAT_FRAC * static_cast<double>(n_in)) rc.is_intra_repeat = 1U;
+                }
+                ++ci;
+            }
+            gi = gj;
+        }
     }
 }
 
@@ -802,6 +859,7 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                 fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
                 fh.c1_idx = conc1_i;
                 fh.c2_idx = conc2_i;
+                fh.is_intra_repeat = (conc1.is_intra_repeat && conc2.is_intra_repeat) ? 1U : 0U;
                 if (!is_decoy) {
                     append_sk(conc1, sk1);
                     append_sk(conc2, sk2);
@@ -838,6 +896,7 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                     fh.c1_idx = best1_i;
                     fh.c2_idx = best2_i;
                     fh.pick_is_r1 = pick_is_r1 ? 1 : 0;
+                    fh.is_intra_repeat = pick.is_intra_repeat;
                     if (!is_decoy) {
                         append_sk(pick, pick_is_r1 ? sk1 : sk2);
                     }

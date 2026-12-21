@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Union
 from ._backend import build_native, get_binary
 from ._rescue import rescue_unclassified
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __all__ = [
     "__version__",
     "build_native",
@@ -70,9 +70,10 @@ def profile(
     emit_reads: bool = False,
     alpha: Optional[float] = None,
     alpha_rank: Optional[float] = None,
+    min_raw_uniformity: Optional[float] = None,
     index_mode: str = "auto",
 ) -> Dict[str, Any]:
-    """Profile short PE/SE, HiFi, or ONT reads with zero tuning knobs."""
+    """Profile short PE/SE, HiFi, or ONT reads with optional statistical levels (alpha, alpha_rank, min_raw_uniformity)."""
     binary = get_binary()
     od = Path(out_dir)
     cmd = [
@@ -92,6 +93,8 @@ def profile(
         cmd += ["--alpha", repr(float(alpha))]
     if alpha_rank is not None:
         cmd += ["--alpha-rank", repr(float(alpha_rank))]
+    if min_raw_uniformity is not None:
+        cmd += ["--min-raw-uniformity", repr(float(min_raw_uniformity))]
     if emit_reads:
         cmd.append("--emit-reads")
     _run_checked(cmd)
@@ -107,10 +110,11 @@ def classify(
     emit_unclassified: bool = False,
     alpha: Optional[float] = None,
     alpha_rank: Optional[float] = None,
+    min_raw_uniformity: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Alias for `profile(..., emit_reads=True)` emitting per-read `reads.tsv`."""
     return profile(
         index=index, r1=r1, out_dir=out_dir, r2=r2, threads=threads,
         emit_unclassified=emit_unclassified, emit_reads=True,
-        alpha=alpha, alpha_rank=alpha_rank,
+        alpha=alpha, alpha_rank=alpha_rank, min_raw_uniformity=min_raw_uniformity,
     )

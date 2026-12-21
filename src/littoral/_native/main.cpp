@@ -3,8 +3,11 @@
 // Apache-2.0.
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <iostream>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -25,7 +28,9 @@ void print_usage(std::ostream& os) {
        << "  littoral build --manifest <genomes.tsv> --taxonomy <taxonomy.tsv> --out <index_path>\n"
        << "                 [--host <host1.fa.gz,host2.fa.gz>] [--amr <amr.fa>] [--query-side-decoys] [--threads N]\n"
        << "  littoral profile --index <index_path> --r1 <reads1.fq[.gz]> [--r2 <reads2.fq[.gz]>]\n"
-       << "                   --out-dir <dir> [--threads N] [--alpha F] [--alpha-rank F] [--index-mode auto|mmap|stream] [--emit-unclassified] [--emit-reads]\n";
+       << "                   --out-dir <dir> [--threads N] [--alpha F] [--alpha-rank F] [--min-raw-uniformity F] [--index-mode auto|mmap|stream] [--emit-unclassified] [--emit-reads]\n"
+       << "Note: --query-side-decoys uses independent query-side complemented decoys; outputs are not\n"
+       << "      guaranteed byte-identical to stored-decoy indexes (mmap == stream remains byte-identical).\n";
 }
 
 bool parse_pos_int(const char* s, int& out) {
@@ -150,6 +155,17 @@ int cmd_profile(int argc, char** argv) {
                 return lit::EXIT_INPUT_ERR;
             }
         }
+        else if (arg == "--min-raw-uniformity") {
+            std::string v;
+            if (!need_val(v)) return lit::EXIT_INPUT_ERR;
+            char* ep = nullptr;
+            double x = std::strtod(v.c_str(), &ep);
+            if (!ep || *ep != '\0' || !std::isfinite(x) || x < 0.0 || x > 1.0) {
+                std::cerr << "error: invalid --min-raw-uniformity value (expected finite float in [0, 1])\n";
+                return lit::EXIT_INPUT_ERR;
+            }
+            cfg.min_raw_uniformity = x;
+        }
         else if (arg == "--alpha-rank") {
             std::string v;
             if (!need_val(v) || !parse_open_prob(v.c_str(), cfg.alpha_rank)) {
@@ -175,16 +191,36 @@ int cmd_profile(int argc, char** argv) {
 
 } // namespace
 
+void oom_terminate_handler() noexcept {
+    if (auto ep = std::current_exception()) {
+        try {
+            std::rethrow_exception(ep);
+        } catch (const std::bad_alloc&) {
+            std::fputs("error: out of memory (allocation failed)\n", stderr);
+            std::fflush(stderr);
+            std::_Exit(lit::EXIT_INPUT_ERR);
+        } catch (...) {
+        }
+    }
+    std::abort();
+}
+
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        print_usage(std::cerr);
+    std::set_terminate(oom_terminate_handler);
+    try {
+        if (argc < 2) {
+            print_usage(std::cerr);
+            return lit::EXIT_INPUT_ERR;
+        }
+        std::string sub = argv[1];
+        if (sub == "build") return cmd_build(argc, argv);
+        if (sub == "profile") return cmd_profile(argc, argv);
+        if (sub == "--help" || sub == "-h") { print_usage(std::cout); return lit::EXIT_OK; }
+        if (sub == "--version" || sub == "-v") { std::cout << "littoral " << litd::VERSION_STR << "\n"; return lit::EXIT_OK; }
+        std::cerr << "error: unknown subcommand: " << sub << "\n";
+        return lit::EXIT_INPUT_ERR;
+    } catch (const std::bad_alloc&) {
+        std::fputs("error: out of memory (allocation failed)\n", stderr);
         return lit::EXIT_INPUT_ERR;
     }
-    std::string sub = argv[1];
-    if (sub == "build") return cmd_build(argc, argv);
-    if (sub == "profile") return cmd_profile(argc, argv);
-    if (sub == "--help" || sub == "-h") { print_usage(std::cout); return lit::EXIT_OK; }
-    if (sub == "--version" || sub == "-v") { std::cout << "littoral " << litd::VERSION_STR << "\n"; return lit::EXIT_OK; }
-    std::cerr << "error: unknown subcommand: " << sub << "\n";
-    return lit::EXIT_INPUT_ERR;
 }

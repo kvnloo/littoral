@@ -71,6 +71,7 @@ struct ProfileConfig {
     int threads = 1;
     double alpha = ALPHA_FDR;
     double alpha_rank = ALPHA_RANK;
+    double min_raw_uniformity = 0.0;
     bool emit_unclassified = false;
     bool emit_reads = false;
     IndexMode index_mode = IndexMode::AUTO;
@@ -2072,6 +2073,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
         std::cerr << "error: --alpha must be a finite number strictly in (0, 0.5)\n";
         return lit::EXIT_INPUT_ERR;
     }
+    if (!std::isfinite(cfg.min_raw_uniformity) || cfg.min_raw_uniformity < 0.0 || cfg.min_raw_uniformity > 1.0) {
+        std::cerr << "error: --min-raw-uniformity must be in [0, 1]\n"; return lit::EXIT_INPUT_ERR;
+    }
     if (!std::isfinite(cfg.alpha_rank) || cfg.alpha_rank <= 0.0 || cfg.alpha_rank >= 0.5) {
         std::cerr << "error: --alpha-rank must be a finite number strictly in (0, 0.5)\n";
         return lit::EXIT_INPUT_ERR;
@@ -2205,7 +2209,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
     // Per-genome accumulators (bitsets lazily allocated on first hit).
     std::vector<uint64_t> g_raw_best(ng, 0), g_raw_sp_uniq(ng, 0), g_raw_st_uniq(ng, 0);
     std::vector<std::unique_ptr<uint64_t[]>> g_dedup_best(ng), g_dedup_sp_uniq(ng), g_dedup_st_uniq(ng);
-    std::vector<std::unique_ptr<uint64_t[]>> g_bins_best(ng), g_bins_sp_uniq(ng), g_bins_st_uniq(ng);
+    std::vector<std::unique_ptr<uint64_t[]>> g_bins_best(ng), g_bins_sp_uniq(ng), g_bins_st_uniq(ng), g_bins_nonrep(ng);
     std::vector<uint64_t> g_sum_n(ng, 0), g_sum_e(ng, 0), g_n_chains(ng, 0);
     std::vector<uint64_t> g_sum_qerr_fp(ng, 0);
     std::vector<uint64_t> g_n_qbases(ng, 0), g_sk_bases(ng, 0);
@@ -2217,7 +2221,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
     // Per-decoy accumulators (lazily allocate bitsets only for decoys hit >= 1 time).
     std::vector<uint64_t> dg_raw_sp_uniq(ng, 0);
     std::vector<std::vector<uint64_t>> dg_dedup_sp_uniq(ng);
-    std::vector<std::vector<uint64_t>> dg_bins_sp_uniq(ng);
+    std::vector<std::vector<uint64_t>> dg_bins_sp_uniq(ng), dg_bins_nonrep(ng);
     std::vector<uint64_t> ds_raw_sp_uniq(ns, 0);
     std::vector<std::vector<uint64_t>> ds_dedup_sp_uniq(ns);
 
@@ -2925,6 +2929,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     uint16_t flags = 0;
                     if (is_sp_uniq && sp == best_sp) flags |= 1U;
                     if (is_st_uniq && g == best_g) flags |= 2U;
+                    if (!h.is_intra_repeat) flags |= 8U;
                     ts.g_bits[g % nw_u].push_back({g, dslot, static_cast<uint16_t>(mb | (flags << 12))});
 
                     auto& gs = ts.get_gsum(g);
@@ -2996,7 +3001,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     const auto& h = decs[0];
                     uint16_t dslot = static_cast<uint16_t>(pdetail::sig_hash(h.ref_start_q, h.ref_span_q) & DEDUP_MASK);
                     uint16_t mb = static_cast<uint16_t>(std::min<uint32_t>(h.mid_bin, idx.genomes[best_g].n_bins_total - 1));
-                    ts.g_bits[best_g % nw_u].push_back({best_g, dslot, static_cast<uint16_t>(mb | (4U << 12))});
+                    uint16_t dflags = h.is_intra_repeat ? 4U : 12U;
+                    ts.g_bits[best_g % nw_u].push_back({best_g, dslot, static_cast<uint16_t>(mb | (dflags << 12))});
                     ts.s_bits[best_sp % nw_u].push_back({best_sp, dslot, 2U});
                     ts.get_gsum(best_g).dg_raw += 1;
                     ts.get_ssum(best_sp).ds_raw += 1;
@@ -3033,9 +3039,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     if (dg_bins_sp_uniq[g].empty()) dg_bins_sp_uniq[g].assign(BIN_WORDS, 0ULL);
                     dg_dedup_sp_uniq[g][dw] |= dbit;
                     dg_bins_sp_uniq[g][bw] |= bbit;
+                    if (flags & 8U) { if (dg_bins_nonrep[g].empty()) dg_bins_nonrep[g].assign(BIN_WORDS, 0ULL); dg_bins_nonrep[g][bw] |= bbit; }
                 } else {
                     pdetail::ensure_words(g_dedup_best[g], DEDUP_WORDS)[dw] |= dbit;
                     pdetail::ensure_words(g_bins_best[g], BIN_WORDS)[bw] |= bbit;
+                    if (flags & 8U) pdetail::ensure_words(g_bins_nonrep[g], BIN_WORDS)[bw] |= bbit;
                     if (flags & 1U) {
                         pdetail::ensure_words(g_dedup_sp_uniq[g], DEDUP_WORDS)[dw] |= dbit;
                         uint64_t* bs = pdetail::ensure_words(g_bins_sp_uniq[g], BIN_WORDS);
@@ -6240,23 +6248,42 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
     std::vector<uint32_t> seen_sp_buf;
 
-    // Compute cross-mapping bleed rate from more-abundant siblings via ECs.
+    // Compute mosaicism-aware cross-mapping bleed rate from more-abundant siblings via ECs.
+    // Dominant divergence combines read-level OOA divergence with empirical-Bayes nonnegative garrote
+    // shrinkage of whole-genome containment divergence (capturing inter-strain mosaicism
+    // without letting noisy low-depth sketches inflate bleed), weighted by exp(-0.25 * qd_dom).
     std::vector<double> sp_bleed_mu(ns, 0.0);
     std::vector<double> g_bleed_mu(ng, 0.0);
+    std::array<double, MAX_QDLL + 1> qd_wt;
+    for (size_t q = 0; q <= MAX_QDLL; ++q) qd_wt[q] = std::exp(-0.25 * static_cast<double>(q));
+    auto dom_div = [&](uint32_t dg) noexcept -> double {
+        double d_ooa = std::max(0.0, 1.0 - g_ani[dg].ani);
+        double d_jk = 0.0;
+        if (g_jack[dg].has_jack) {
+            double dj = std::max(0.0, 1.0 - g_ani_jack[dg]);
+            double sj = g_se_jack[dg];
+            if (sj >= 0.0 && dj > sj) {
+                double r = sj / dj;
+                d_jk = dj * (1.0 - r * r);
+            }
+        }
+        return std::max(d_ooa, d_jk);
+    };
+    std::vector<uint8_t> seen_sp_qd;
     for_each_ec([&](const uint32_t* mem, size_t mlen, uint64_t count, uint64_t) {
         if (mlen <= 1) return;
         uint32_t dom_g = mem[0] >> 8;
+        uint8_t dom_gqd = static_cast<uint8_t>(mem[0] & 0xFFU);
         double dom_gr = -1.0;
         for (size_t u = 0; u < mlen; ++u) {
             uint8_t qd = static_cast<uint8_t>(mem[u] & 0xFFU);
             if (qd > 16) continue;
             uint32_t g = mem[u] >> 8;
-            if (em.est_reads[g] > dom_gr) { dom_gr = em.est_reads[g]; dom_g = g; }
+            if (em.est_reads[g] > dom_gr || (em.est_reads[g] == dom_gr && qd < dom_gqd)) { dom_gr = em.est_reads[g]; dom_g = g; dom_gqd = qd; }
         }
         if (dom_gr <= 0.0) return;
         uint32_t dom_sp = idx.genomes[dom_g].species_idx;
-        double dom_g_ani = g_ani[dom_g].ani;
-        double rate_g = std::clamp(g_eps[dom_g] + std::max(0.005, 1.0 - dom_g_ani), 0.005, 0.25);
+        double rate_g = std::clamp(g_eps[dom_g] + dom_div(dom_g), 0.0, MAX_DNA_ERR_RATE) * qd_wt[dom_gqd];
         double cnt = static_cast<double>(count);
         for (size_t u = 0; u < mlen; ++u) {
             uint8_t qd = static_cast<uint8_t>(mem[u] & 0xFFU);
@@ -6267,23 +6294,38 @@ inline int profile_reads(const ProfileConfig& cfg) {
             }
         }
         seen_sp_buf.clear();
+        seen_sp_qd.clear();
         uint32_t best_dom_sp = dom_sp;
+        uint8_t best_dom_sqd = dom_gqd;
         double best_dom_sr = -1.0;
         for (size_t u = 0; u < mlen; ++u) {
             uint8_t qd = static_cast<uint8_t>(mem[u] & 0xFFU);
             if (qd > 16) continue;
             uint32_t g = mem[u] >> 8;
             uint32_t sp = idx.genomes[g].species_idx;
-            bool dup = false;
-            for (uint32_t s_prev : seen_sp_buf) if (s_prev == sp) { dup = true; break; }
-            if (dup) continue;
-            seen_sp_buf.push_back(sp);
-            if (sp_em_reads[sp] > best_dom_sr) { best_dom_sr = sp_em_reads[sp]; best_dom_sp = sp; }
+            size_t si = seen_sp_buf.size();
+            for (size_t k = 0; k < seen_sp_buf.size(); ++k) {
+                if (seen_sp_buf[k] == sp) { si = k; break; }
+            }
+            if (si == seen_sp_buf.size()) {
+                seen_sp_buf.push_back(sp);
+                seen_sp_qd.push_back(qd);
+            } else if (qd < seen_sp_qd[si]) {
+                seen_sp_qd[si] = qd;
+            }
+        }
+        for (size_t k = 0; k < seen_sp_buf.size(); ++k) {
+            uint32_t sp = seen_sp_buf[k];
+            if (sp_em_reads[sp] > best_dom_sr || (sp_em_reads[sp] == best_dom_sr && seen_sp_qd[k] < best_dom_sqd)) {
+                best_dom_sr = sp_em_reads[sp];
+                best_dom_sp = sp;
+                best_dom_sqd = seen_sp_qd[k];
+            }
         }
         uint32_t dbg_id = sp_best_g[best_dom_sp];
-        double dom_sp_ani = (dbg_id != UINT32_MAX) ? g_ani[dbg_id].ani : dom_g_ani;
         double dom_sp_eps = (dbg_id != UINT32_MAX) ? g_eps[dbg_id] : eps_hat;
-        double rate_sp = std::clamp(dom_sp_eps + std::max(0.005, 1.0 - dom_sp_ani), 0.005, MAX_DNA_ERR_RATE);
+        double dom_sp_div = (dbg_id != UINT32_MAX) ? dom_div(dbg_id) : dom_div(dom_g);
+        double rate_sp = std::clamp(dom_sp_eps + dom_sp_div, 0.0, MAX_DNA_ERR_RATE) * qd_wt[best_dom_sqd];
         for (uint32_t sp : seen_sp_buf) {
             if (sp != best_dom_sp && sp_em_reads[best_dom_sp] > sp_em_reads[sp]) {
                 sp_bleed_mu[sp] += cnt * rate_sp;
@@ -6319,9 +6361,12 @@ inline int profile_reads(const ProfileConfig& cfg) {
         double eu = 0.0, varu = 0.0;
         occupancy_moments(u_g, tot_b, eu, varu);
         double unif_u = (eu > 0.0) ? (static_cast<double>(obs_b) / eu) : 0.0;
+        uint32_t d_obs_nr = dg_bins_nonrep[bg].empty() ? 0U : popcount_words(dg_bins_nonrep[bg].data(), BIN_WORDS);
         bool d_span_ok = (circular_span_pvalue(dg_bins_sp_uniq[bg].data(), idx.genomes[bg].n_bins_total,
+                                               static_cast<double>(tot_b) * MIN_UNIFORMITY_UNIQ) >= span_alpha)
+                      && (!dg_bins_nonrep[bg].empty() && circular_span_pvalue(dg_bins_nonrep[bg].data(), idx.genomes[bg].n_bins_total,
                                                static_cast<double>(tot_b) * MIN_UNIFORMITY_UNIQ) >= span_alpha);
-        if (ds_uniq[sp] >= MIN_UNIQUE_READS && obs_b >= MIN_OBS_BINS &&
+        if (ds_uniq[sp] >= MIN_UNIQUE_READS && obs_b >= MIN_OBS_BINS && d_obs_nr >= MIN_OBS_BINS &&
             unif_u >= MIN_UNIFORMITY_UNIQ && d_span_ok) {
             double mu = r_bg_decoy * static_cast<double>(idx.species[sp].rep_bp) + 1e-4;
             decoy_scores.push_back(poisson_log10_bf(ds_uniq[sp], mu));
@@ -6396,13 +6441,26 @@ inline int profile_reads(const ProfileConfig& cfg) {
         const uint64_t* bm_occ = use_spu
             ? (g_bins_sp_uniq[bg] ? g_bins_sp_uniq[bg].get() : ZERO_BINS)
             : (g_bins_best[bg] ? g_bins_best[bg].get() : ZERO_BINS);
+        const uint64_t* bm_nr = g_bins_nonrep[bg] ? g_bins_nonrep[bg].get() : ZERO_BINS;
+        uint32_t obs_b_nr = g_bins_nonrep[bg] ? popcount_words(bm_nr, BIN_WORDS) : 0U;
         bool span_ok = (circular_span_pvalue(bm_occ, idx.genomes[bg].n_bins_total,
+                                             static_cast<double>(eff_b) * MIN_UNIFORMITY_UNIQ) >= span_alpha)
+                    && (circular_span_pvalue(bm_nr, idx.genomes[bg].n_bins_total,
                                              static_cast<double>(eff_b) * MIN_UNIFORMITY_UNIQ) >= span_alpha);
         double u_test = std::min(ev.uniq_sp, sp_em_reads[sp]);
+        bool raw_unif_ok = true;
+        if (cfg.min_raw_uniformity > 0.0) {
+            double eu_raw = 0.0, dummy_raw = 0.0;
+            occupancy_moments(sp_em_reads[sp], eff_b, eu_raw, dummy_raw);
+            double unif_raw = (eu_raw > 0.0) ? (static_cast<double>(obs_b) / eu_raw) : 0.0;
+            raw_unif_ok = (unif_raw >= cfg.min_raw_uniformity);
+        }
         ev.occ_ok = (u_test >= static_cast<double>(MIN_UNIQUE_READS))
                  && (obs_b >= MIN_OBS_BINS)
+                 && (obs_b_nr >= MIN_OBS_BINS)
                  && (unif_u_eff >= MIN_UNIFORMITY_UNIQ)
                  && (unif_all_u >= MIN_UNIFORMITY_BEST)
+                 && raw_unif_ok
                  && span_ok;
 
         double mu_bg = r_bg_decoy * static_cast<double>(idx.species[sp].rep_bp) + sp_bleed_mu[sp] + 1e-4;

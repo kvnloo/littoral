@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -17,14 +18,15 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.4.1";
+static constexpr const char* VERSION_STR = "0.5.0";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };
 static constexpr char IDX_END_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','E','N','D','_','0','0','1'
 };
-static constexpr uint32_t FORMAT_VERSION = 2;
+static constexpr uint32_t FORMAT_VERSION_V2 = 2;
+static constexpr uint32_t FORMAT_VERSION = 3;
 
 // Canonical open-syncmer parameters: odd k and s, exact center t = (k - s) / 2.
 // Window size w_s = k - s + 1 = 9 -> base syncmer density 1/9.
@@ -55,9 +57,28 @@ static constexpr int KEY54_SHIFT = 64 - (PREFIX_BITS + 32); // 10
 static constexpr int N_BUILD_SHARDS = 64;                   // top 6 bits of hash
 
 // AMR flat radix table prefix bits: 2^18 = 262,144 buckets (1 MB).
+static constexpr int PREFIX_BITS_MIN = 16;
+static constexpr int PREFIX_BITS_MAX = 26;
+static constexpr int PREFIX_BITS_ADAPT_MIN = 20;
+static constexpr int PREFIX_BITS_ADAPT_MAX = 26;
+
 static constexpr int AMR_PREFIX_BITS = 18;
+static constexpr int AMR_PREFIX_BITS_MIN = 14;
+static constexpr int AMR_PREFIX_BITS_MAX = 22;
 static constexpr uint32_t AMR_PREFIX_SIZE = 1U << AMR_PREFIX_BITS;
 static constexpr int AMR_KEY50_SHIFT = 64 - (AMR_PREFIX_BITS + 32); // 14
+
+static constexpr uint8_t POS_SHIFT_MIN = 3;
+static constexpr uint8_t POS_SHIFT_MAX = 12;
+
+inline uint32_t adaptive_prefix_bits(uint64_t est_keys) noexcept {
+    const uint64_t n = std::max<uint64_t>(1ULL, est_keys);
+    const uint64_t q = (n + 127ULL) / 128ULL; // ceil(n / 128)
+    unsigned b = (q <= 1ULL) ? 0U : static_cast<unsigned>(std::bit_width(q - 1ULL));
+    if (b < static_cast<unsigned>(PREFIX_BITS_ADAPT_MIN)) b = static_cast<unsigned>(PREFIX_BITS_ADAPT_MIN);
+    if (b > static_cast<unsigned>(PREFIX_BITS_ADAPT_MAX)) b = static_cast<unsigned>(PREFIX_BITS_ADAPT_MAX);
+    return static_cast<uint32_t>(b);
+}
 
 // Repeat caps during index build.
 static constexpr uint32_t MAX_OCC_PER_GENOME = 8;
@@ -125,25 +146,116 @@ static constexpr uint32_t BIN_WORDS = MAX_GENOME_BINS / 64;
 // Overflow header layout (bit 63 == 1):
 //   bits  0..39 (40b): offset into overflow[]
 //   bits 40..62 (23b): count
+// Format v2 64-bit posting layout (bit 63 == 0):
+//   bits  0..27 (28b): pos_q = virtual_pos >> 3
+//   bit   28    ( 1b): is_rev
+//   bit   29    ( 1b): is_decoy
+//   bits 30..49 (20b): entity_id
+//   bits 50..61 (12b): bin_id
+//   bit  62     ( 1b): reserved (0)
+//   bit  63     ( 1b): is_multi (0 inline, 1 overflow header: 40b off + 23b cnt)
 static constexpr uint64_t POSQ_MASK = (1ULL << 28) - 1ULL;
 static constexpr uint64_t MULTI_BIT = 1ULL << 63;
 
-inline uint64_t pack_posting(uint32_t entity_id, bool is_decoy, bool is_rev,
-                             uint32_t pos_q, uint32_t bin_id) noexcept {
+inline uint64_t pack_posting_v2(uint32_t entity_id, bool is_decoy, bool is_rev,
+                                uint32_t pos_q, uint32_t bin_id) noexcept {
     return (static_cast<uint64_t>(pos_q) & POSQ_MASK)
          | (static_cast<uint64_t>(is_rev ? 1U : 0U) << 28)
          | (static_cast<uint64_t>(is_decoy ? 1U : 0U) << 29)
          | (static_cast<uint64_t>(entity_id & 0xFFFFFU) << 30)
          | (static_cast<uint64_t>(bin_id & 0xFFFU) << 50);
 }
-
-inline uint32_t post_pos_q(uint64_t p) noexcept { return static_cast<uint32_t>(p & POSQ_MASK); }
-inline bool post_is_rev(uint64_t p) noexcept { return ((p >> 28) & 1ULL) != 0; }
-inline bool post_is_decoy(uint64_t p) noexcept { return ((p >> 29) & 1ULL) != 0; }
-inline uint32_t post_entity(uint64_t p) noexcept { return static_cast<uint32_t>((p >> 30) & 0xFFFFFU); }
-inline uint32_t post_bin(uint64_t p) noexcept { return static_cast<uint32_t>((p >> 50) & 0xFFFU); }
-inline uint64_t pack_overflow(uint64_t offset, uint32_t count) noexcept {
+inline uint32_t post_pos_q_v2(uint64_t p) noexcept { return static_cast<uint32_t>(p & POSQ_MASK); }
+inline bool post_is_rev_v2(uint64_t p) noexcept { return ((p >> 28) & 1ULL) != 0; }
+inline bool post_is_decoy_v2(uint64_t p) noexcept { return ((p >> 29) & 1ULL) != 0; }
+inline uint32_t post_entity_v2(uint64_t p) noexcept { return static_cast<uint32_t>((p >> 30) & 0xFFFFFU); }
+inline uint32_t post_bin_v2(uint64_t p) noexcept { return static_cast<uint32_t>((p >> 50) & 0xFFFU); }
+inline uint64_t pack_overflow_v2(uint64_t offset, uint32_t count) noexcept {
     return MULTI_BIT | (offset & ((1ULL << 40) - 1ULL)) | (static_cast<uint64_t>(count) << 40);
+}
+inline uint64_t overflow_off_v2(uint64_t v) noexcept { return v & ((1ULL << 40) - 1ULL); }
+inline uint32_t overflow_cnt_v2(uint64_t v) noexcept { return static_cast<uint32_t>((v >> 40) & ((1ULL << 23) - 1ULL)); }
+
+// Format v3 64-bit posting layout (bit 63 == 0):
+//   bits  0..24 (25b): pos_q = virtual_pos >> genomes[entity_id].pos_shift
+//   bits 25..48 (24b): entity_id (0 .. 16,777,215)
+//   bits 49..60 (12b): bin_id (0 .. 4095)
+//   bit  61     ( 1b): is_rev
+//   bit  62     ( 1b): is_decoy
+//   bit  63     ( 1b): is_multi (0 inline, 1 overflow header: 47b off + 16b cnt)
+static constexpr uint64_t POSQ_MASK_V3   = (1ULL << 25) - 1ULL;
+static constexpr uint64_t ENTITY_MASK_V3 = (1ULL << 24) - 1ULL;
+static constexpr uint64_t OV_OFF_MASK_V3 = (1ULL << 47) - 1ULL;
+static constexpr uint64_t OV_CNT_MASK_V3 = (1ULL << 16) - 1ULL;
+
+inline uint64_t pack_posting_v3(uint32_t entity_id, bool is_decoy, bool is_rev,
+                                uint32_t pos_q, uint32_t bin_id) noexcept {
+    return (static_cast<uint64_t>(pos_q) & POSQ_MASK_V3)
+         | ((static_cast<uint64_t>(entity_id) & ENTITY_MASK_V3) << 25)
+         | ((static_cast<uint64_t>(bin_id) & 0xFFFULL) << 49)
+         | (static_cast<uint64_t>(is_rev ? 1U : 0U) << 61)
+         | (static_cast<uint64_t>(is_decoy ? 1U : 0U) << 62);
+}
+inline uint32_t post_pos_q_v3(uint64_t p) noexcept { return static_cast<uint32_t>(p & POSQ_MASK_V3); }
+inline uint32_t post_entity_v3(uint64_t p) noexcept { return static_cast<uint32_t>((p >> 25) & ENTITY_MASK_V3); }
+inline uint32_t post_bin_v3(uint64_t p) noexcept { return static_cast<uint32_t>((p >> 49) & 0xFFFULL); }
+inline bool post_is_rev_v3(uint64_t p) noexcept { return ((p >> 61) & 1ULL) != 0; }
+inline bool post_is_decoy_v3(uint64_t p) noexcept { return ((p >> 62) & 1ULL) != 0; }
+inline uint64_t pack_overflow_v3(uint64_t offset, uint32_t count) noexcept {
+    return MULTI_BIT | (offset & OV_OFF_MASK_V3) | ((static_cast<uint64_t>(count) & OV_CNT_MASK_V3) << 47);
+}
+inline uint64_t overflow_off_v3(uint64_t v) noexcept { return v & OV_OFF_MASK_V3; }
+inline uint32_t overflow_cnt_v3(uint64_t v) noexcept { return static_cast<uint32_t>((v >> 47) & OV_CNT_MASK_V3); }
+
+// Default posting helpers target Format v3.
+inline uint64_t pack_posting(uint32_t entity_id, bool is_decoy, bool is_rev,
+                             uint32_t pos_q, uint32_t bin_id) noexcept {
+    return pack_posting_v3(entity_id, is_decoy, is_rev, pos_q, bin_id);
+}
+inline uint32_t post_pos_q(uint64_t p) noexcept { return post_pos_q_v3(p); }
+inline bool post_is_rev(uint64_t p) noexcept { return post_is_rev_v3(p); }
+inline bool post_is_decoy(uint64_t p) noexcept { return post_is_decoy_v3(p); }
+inline uint32_t post_entity(uint64_t p) noexcept { return post_entity_v3(p); }
+inline uint32_t post_bin(uint64_t p) noexcept { return post_bin_v3(p); }
+inline uint64_t pack_overflow(uint64_t offset, uint32_t count) noexcept {
+    return pack_overflow_v3(offset, count);
+}
+
+struct DecodedPosting {
+    uint32_t entity_id;
+    uint32_t pos_q;
+    uint16_t bin_id;
+    uint8_t is_rev;
+    uint8_t is_decoy;
+};
+
+inline DecodedPosting decode_posting(uint32_t fmt_ver, uint64_t p) noexcept {
+    if (fmt_ver == FORMAT_VERSION_V2) {
+        return {
+            post_entity_v2(p),
+            post_pos_q_v2(p),
+            static_cast<uint16_t>(post_bin_v2(p)),
+            static_cast<uint8_t>(post_is_rev_v2(p) ? 1U : 0U),
+            static_cast<uint8_t>(post_is_decoy_v2(p) ? 1U : 0U)
+        };
+    }
+    return {
+        post_entity_v3(p),
+        post_pos_q_v3(p),
+        static_cast<uint16_t>(post_bin_v3(p)),
+        static_cast<uint8_t>(post_is_rev_v3(p) ? 1U : 0U),
+        static_cast<uint8_t>(post_is_decoy_v3(p) ? 1U : 0U)
+    };
+}
+
+inline void decode_overflow_hdr(uint32_t fmt_ver, uint64_t v, uint64_t& off, uint32_t& cnt) noexcept {
+    if (fmt_ver == FORMAT_VERSION_V2) {
+        off = overflow_off_v2(v);
+        cnt = overflow_cnt_v2(v);
+    } else {
+        off = overflow_off_v3(v);
+        cnt = overflow_cnt_v3(v);
+    }
 }
 
 inline uint64_t threshold_from_frac(double f) noexcept {
@@ -427,6 +539,79 @@ inline bool analyze_and_extract_syncmers(const char* seq, size_t len, std::vecto
     return false;
 }
 
+// Single-pass forward open-syncmer extraction on the complemented (non-reversed) sequence comp(seq).
+// Produces bit-exact (pos, is_rev, hash) identical to extract_open_syncmers(comp(seq), len) with zero allocation.
+inline void extract_open_syncmers_complemented(const char* seq, size_t len, std::vector<Syncmer>& out) noexcept {
+    static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
+    constexpr int SREV_RSHIFT = 2 * (K_MER - S_MER);
+    out.clear();
+    if (len < static_cast<size_t>(K_MER)) return;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
+    uint64_t kfwd = 0, krev = 0;
+    size_t run = 0;
+    uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
+    const size_t est = len / 7U + 8U;
+    if (out.capacity() < est) out.reserve(est);
+
+    for (size_t i = 0; i < len; ++i) {
+        uint8_t b = SYN_BASE_LUT[p[i]];
+        if (b >= 4) [[unlikely]] {
+            kfwd = krev = 0;
+            run = 0;
+            continue;
+        }
+        uint64_t bu = static_cast<uint64_t>(b ^ 3U); // complemented forward base
+        uint64_t bc = static_cast<uint64_t>(b);      // complement of complemented base
+        kfwd = (kfwd << 2) | bu;
+        krev = (krev >> 2) | (bc << K_SHIFT);
+        ++run;
+
+        if (run >= static_cast<size_t>(S_MER)) [[likely]] {
+            uint64_t sfwd = kfwd & S_MASK;
+            uint64_t srev = krev >> SREV_RSHIFT;
+            uint64_t scan = (sfwd < srev) ? sfwd : srev;
+            uint64_t sh = lit::splitmix64(scan);
+            w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
+
+            if (run >= static_cast<size_t>(K_MER)) [[likely]] {
+                uint64_t m01 = (w0 < w1) ? w0 : w1;
+                uint64_t m23 = (w2 < w3) ? w2 : w3;
+                uint64_t m56 = (w5 < w6) ? w5 : w6;
+                uint64_t m78 = (w7 < w8) ? w7 : w8;
+                uint64_t mL = (m01 < m23) ? m01 : m23;
+                uint64_t mR = (m56 < m78) ? m56 : m78;
+                uint64_t mOther = (mL < mR) ? mL : mR;
+                if (w4 < mOther) [[unlikely]] {
+                    uint32_t kpos = static_cast<uint32_t>(i - static_cast<size_t>(K_MER - 1));
+                    uint64_t kf = kfwd & K_MASK;
+                    bool is_rev = (krev < kf);
+                    uint64_t kcan = is_rev ? krev : kf;
+                    out.push_back({lit::splitmix64(kcan), kpos, static_cast<uint8_t>(is_rev ? 1 : 0)});
+                }
+            }
+        }
+    }
+}
+
+// Mirror observed read host-Bloom mask onto complement-query syncmers (exact RC- & mate-swap-invariant).
+// Marks c[ci] as host-masked iff any host-flagged syncmer s[si] overlaps [c[ci].pos, c[ci].pos + K_MER).
+inline void mirror_host_mask_to_comp(const std::vector<Syncmer>& s,
+                                     const std::vector<uint8_t>& h_mask,
+                                     const std::vector<Syncmer>& c,
+                                     std::vector<uint8_t>& out_ch) noexcept {
+    out_ch.assign(c.size(), 0U);
+    if (h_mask.empty() || s.empty() || c.empty()) return;
+    size_t si = 0;
+    const size_t ns = s.size();
+    for (size_t ci = 0; ci < c.size(); ++ci) {
+        const int64_t cp = static_cast<int64_t>(c[ci].pos);
+        while (si < ns && (!h_mask[si] || static_cast<int64_t>(s[si].pos) + K_MER <= cp)) ++si;
+        if (si < ns && static_cast<int64_t>(s[si].pos) < cp + K_MER) {
+            out_ch[ci] = 1U;
+        }
+    }
+}
+
 // Extract open syncmers from the reversed-without-complement sequence (no allocation!).
 template <typename Fn>
 inline void extract_open_syncmers_reversed(const char* seq, size_t len, Fn&& cb) noexcept {
@@ -490,7 +675,7 @@ inline void extract_open_syncmers_reversed(const char* seq, size_t len, Fn&& cb)
 }
 
 // On-disk metadata records (POD, 8-byte aligned).
-struct GenomeDisk {
+struct GenomeDiskV2 {
     uint64_t genome_bp;
     uint64_t taxid;
     uint64_t species_taxid;
@@ -512,6 +697,60 @@ struct GenomeDisk {
     uint32_t name_str_len;
     uint32_t pad;
 };
+static_assert(sizeof(GenomeDiskV2) == 120 && alignof(GenomeDiskV2) == 8, "GenomeDiskV2 layout mismatch");
+
+struct GenomeDiskV3 {
+    uint64_t genome_bp;
+    uint64_t taxid;
+    uint64_t species_taxid;
+    uint64_t genus_taxid;
+    uint64_t family_taxid;
+    uint64_t sample_thresh;
+    uint64_t ani_sketch_thresh;
+    uint64_t n_indexed_keys;
+    uint64_t n_decoy_keys;
+    double sample_frac;
+    uint64_t sketch_offset;
+    uint32_t species_idx;
+    uint32_t n_bins_total;
+    uint32_t n_bins_indexable;
+    uint32_t sketch_size;
+    uint32_t gid_str_off;
+    uint32_t gid_str_len;
+    uint32_t name_str_off;
+    uint32_t name_str_len;
+    uint8_t pos_shift;
+    uint8_t genome_flags;
+    uint16_t reserved16;
+    uint32_t reserved32;
+};
+static_assert(sizeof(GenomeDiskV3) == 128 && alignof(GenomeDiskV3) == 8, "GenomeDiskV3 layout mismatch");
+using GenomeDisk = GenomeDiskV3;
+
+inline GenomeDiskV3 genome_v2_to_v3(const GenomeDiskV2& g2) noexcept {
+    GenomeDiskV3 g3{};
+    g3.genome_bp = g2.genome_bp;
+    g3.taxid = g2.taxid;
+    g3.species_taxid = g2.species_taxid;
+    g3.genus_taxid = g2.genus_taxid;
+    g3.family_taxid = g2.family_taxid;
+    g3.sample_thresh = g2.sample_thresh;
+    g3.ani_sketch_thresh = g2.ani_sketch_thresh;
+    g3.n_indexed_keys = g2.n_indexed_keys;
+    g3.n_decoy_keys = g2.n_decoy_keys;
+    g3.sample_frac = g2.sample_frac;
+    g3.sketch_offset = static_cast<uint64_t>(g2.sketch_offset);
+    g3.species_idx = g2.species_idx;
+    g3.n_bins_total = g2.n_bins_total;
+    g3.n_bins_indexable = g2.n_bins_indexable;
+    g3.sketch_size = g2.sketch_size;
+    g3.gid_str_off = g2.gid_str_off;
+    g3.gid_str_len = g2.gid_str_len;
+    g3.name_str_off = g2.name_str_off;
+    g3.name_str_len = g2.name_str_len;
+    g3.pos_shift = POS_SHIFT_MIN;
+    return g3;
+}
 
 static constexpr uint32_t SPECIES_FLAG_CORE_COLLAPSED = 1U;
 
@@ -546,7 +785,23 @@ struct AmrDisk {
     uint32_t sym_str_len;
 };
 
-struct IndexHeaderDisk {
+static constexpr uint32_t HDR_FLAG_CANONICAL_CONTIGS = 1U << 0;
+static constexpr uint32_t HDR_FLAG_QUERY_SIDE_DECOYS = 1U << 1;
+static constexpr uint32_t HDR_FLAG_HAS_CHUNK_INDEX   = 1U << 2;
+static constexpr uint32_t HDR_FLAGS_KNOWN_V3         = HDR_FLAG_CANONICAL_CONTIGS | HDR_FLAG_QUERY_SIDE_DECOYS | HDR_FLAG_HAS_CHUNK_INDEX;
+
+struct ChunkIndexEntryV3 {
+    uint64_t key_lo;
+    uint64_t key_hi;
+    uint64_t ov_lo;
+    uint64_t ov_hi;
+    uint64_t stripe_checksum;
+    uint32_t bucket_lo;
+    uint32_t bucket_hi;
+};
+static_assert(sizeof(ChunkIndexEntryV3) == 48 && alignof(ChunkIndexEntryV3) == 8, "ChunkIndexEntryV3 layout mismatch");
+
+struct IndexHeaderDiskV2 {
     uint32_t format_version;
     uint32_t k_mer;
     uint32_t s_mer;
@@ -586,6 +841,111 @@ struct IndexHeaderDisk {
     uint64_t body_checksum;
     uint64_t header_checksum;
 };
+static_assert(sizeof(IndexHeaderDiskV2) == 264 && alignof(IndexHeaderDiskV2) == 8, "IndexHeaderDiskV2 layout mismatch");
+
+struct IndexHeaderDiskV3 {
+    uint32_t format_version;
+    uint32_t k_mer;
+    uint32_t s_mer;
+    uint32_t t_off;
+    uint32_t n_genomes;
+    uint32_t n_species;
+    uint32_t n_taxa;
+    uint32_t n_amr;
+    uint32_t has_host;
+    uint32_t has_amr;
+    uint32_t prefix_bits;
+    uint32_t amr_prefix_bits;
+    uint32_t flags;
+    uint32_t reserved0;
+    uint64_t hdr_off;
+    uint64_t meta_len;
+    uint64_t total_bp;
+    uint64_t total_decoy_bp;
+    uint64_t host_n_blocks;
+    double host_fpr;
+    uint64_t str_pool_bytes;
+    uint64_t total_sketch_hashes;
+    uint64_t n_keys;
+    uint64_t n_overflow;
+    uint64_t n_amr_keys;
+    uint64_t n_amr_overflow;
+    uint64_t n_chunk_entries;
+    uint64_t off_genomes;
+    uint64_t off_species;
+    uint64_t off_taxa;
+    uint64_t off_amr;
+    uint64_t off_str_pool;
+    uint64_t off_sketch_hashes;
+    uint64_t off_host_bloom;
+    uint64_t off_prefix;
+    uint64_t off_key_suf;
+    uint64_t off_val;
+    uint64_t off_overflow;
+    uint64_t off_amr_prefix;
+    uint64_t off_amr_key_suf;
+    uint64_t off_amr_val;
+    uint64_t off_amr_overflow;
+    uint64_t off_chunk_index;
+    uint64_t total_file_bytes;
+    uint64_t body_checksum;
+    uint64_t header_checksum;
+};
+static_assert(sizeof(IndexHeaderDiskV3) == 312 && alignof(IndexHeaderDiskV3) == 8, "IndexHeaderDiskV3 layout mismatch");
+static_assert(offsetof(IndexHeaderDiskV3, header_checksum) == 304, "IndexHeaderDiskV3 header_checksum offset mismatch");
+using IndexHeaderDisk = IndexHeaderDiskV3;
+
+inline IndexHeaderDiskV3 header_v2_to_v3(const IndexHeaderDiskV2& h2, uint64_t hdr_off_,
+                                         uint64_t meta_len_, bool canonical_contigs_) noexcept {
+    IndexHeaderDiskV3 h3{};
+    h3.format_version = h2.format_version; // preserves 2 for format-aware readers
+    h3.k_mer = h2.k_mer;
+    h3.s_mer = h2.s_mer;
+    h3.t_off = h2.t_off;
+    h3.n_genomes = h2.n_genomes;
+    h3.n_species = h2.n_species;
+    h3.n_taxa = h2.n_taxa;
+    h3.n_amr = h2.n_amr;
+    h3.has_host = h2.has_host;
+    h3.has_amr = h2.has_amr;
+    h3.prefix_bits = static_cast<uint32_t>(PREFIX_BITS);
+    h3.amr_prefix_bits = static_cast<uint32_t>(AMR_PREFIX_BITS);
+    h3.flags = canonical_contigs_ ? HDR_FLAG_CANONICAL_CONTIGS : 0U;
+    h3.reserved0 = 0U;
+    h3.hdr_off = hdr_off_;
+    h3.meta_len = meta_len_;
+    h3.total_bp = h2.total_bp;
+    h3.total_decoy_bp = h2.total_decoy_bp;
+    h3.host_n_blocks = h2.host_n_blocks;
+    h3.host_fpr = h2.host_fpr;
+    h3.str_pool_bytes = h2.str_pool_bytes;
+    h3.total_sketch_hashes = h2.total_sketch_hashes;
+    h3.n_keys = h2.n_keys;
+    h3.n_overflow = h2.n_overflow;
+    h3.n_amr_keys = h2.n_amr_keys;
+    h3.n_amr_overflow = h2.n_amr_overflow;
+    h3.n_chunk_entries = 0ULL;
+    h3.off_genomes = h2.off_genomes;
+    h3.off_species = h2.off_species;
+    h3.off_taxa = h2.off_taxa;
+    h3.off_amr = h2.off_amr;
+    h3.off_str_pool = h2.off_str_pool;
+    h3.off_sketch_hashes = h2.off_sketch_hashes;
+    h3.off_host_bloom = h2.off_host_bloom;
+    h3.off_prefix = h2.off_prefix;
+    h3.off_key_suf = h2.off_key_suf;
+    h3.off_val = h2.off_val;
+    h3.off_overflow = h2.off_overflow;
+    h3.off_amr_prefix = h2.off_amr_prefix;
+    h3.off_amr_key_suf = h2.off_amr_key_suf;
+    h3.off_amr_val = h2.off_amr_val;
+    h3.off_amr_overflow = h2.off_amr_overflow;
+    h3.off_chunk_index = 0ULL;
+    h3.total_file_bytes = h2.total_file_bytes;
+    h3.body_checksum = h2.body_checksum;
+    h3.header_checksum = h2.header_checksum;
+    return h3;
+}
 
 // Fast 64-bit word-striped mixing checksum over arbitrary contiguous bytes.
 // Deterministic regardless of thread count (independent chunk reduction).
@@ -654,6 +1014,20 @@ inline uint64_t align_up(uint64_t x, uint64_t a) noexcept {
     return (x + a - 1ULL) & ~(a - 1ULL);
 }
 
+inline bool header_query_side_decoys(const IndexHeaderDiskV3& h) noexcept {
+    return (h.flags & HDR_FLAG_QUERY_SIDE_DECOYS) != 0U;
+}
+inline uint64_t rev_mask_offset(const IndexHeaderDiskV3& h) noexcept {
+    return align_up(h.off_overflow + h.n_overflow * sizeof(uint64_t), 8ULL);
+}
+inline uint64_t rev_mask_words(const IndexHeaderDiskV3& h) noexcept {
+    if (!header_query_side_decoys(h) || h.n_keys == 0ULL) return 0ULL;
+    return (h.n_keys + 63ULL) / 64ULL;
+}
+inline uint64_t rev_mask_bytes(const IndexHeaderDiskV3& h) noexcept {
+    return rev_mask_words(h) * sizeof(uint64_t);
+}
+
 inline uint8_t rank_to_code(const std::string& r) noexcept {
     if (r == "strain") return 0;
     if (r == "species") return 1;
@@ -702,62 +1076,75 @@ inline uint32_t popcount_words(const uint64_t* words, uint32_t n_words) noexcept
     return c;
 }
 
-// Flat radix table view (54-bit or 50-bit key).
+// Flat radix table view supporting both Format v2 (32-bit prefix, 22b/18b) and Format v3 (64-bit prefix, adaptive b).
 struct RadixTableView {
-    const uint32_t* prefix = nullptr;
+    const uint32_t* prefix32 = nullptr;
+    const uint64_t* prefix64 = nullptr;
     const uint32_t* key_suf = nullptr;
     const uint64_t* val = nullptr;
     const uint64_t* overflow = nullptr;
+    const uint64_t* rev_mask = nullptr; // non-null iff HDR_FLAG_QUERY_SIDE_DECOYS
+    uint32_t format_version = FORMAT_VERSION;
+    uint32_t prefix_bits = PREFIX_BITS;
     int key_shift = KEY54_SHIFT;
     bool valid = false;
 
+    inline bool has_rev_target(uint64_t key_idx) const noexcept {
+        return rev_mask != nullptr && ((rev_mask[key_idx >> 6] >> (key_idx & 63ULL)) & 1ULL) != 0ULL;
+    }
+
+    inline uint64_t get_prefix(uint32_t pre) const noexcept {
+        return prefix64 ? prefix64[pre] : static_cast<uint64_t>(prefix32[pre]);
+    }
+
     inline void prefetch_prefix(uint64_t h) const noexcept {
         uint32_t pre = static_cast<uint32_t>((h >> key_shift) >> 32);
-        prefetch_r(prefix + pre);
+        if (prefix64) prefetch_r(prefix64 + pre);
+        else prefetch_r(prefix32 + pre);
     }
 
-    inline uint32_t interp_pos(uint32_t lo, uint32_t hi, uint32_t suf) const noexcept {
-        uint32_t n = hi - lo;
-        return (n <= 16U) ? lo : (lo + static_cast<uint32_t>((static_cast<uint64_t>(suf) * static_cast<uint64_t>(n)) >> 32));
+    inline uint64_t interp_pos(uint64_t lo, uint64_t hi, uint32_t suf) const noexcept {
+        uint64_t n = hi - lo;
+        return (n <= 16ULL) ? lo : (lo + static_cast<uint64_t>((static_cast<__uint128_t>(suf) * static_cast<__uint128_t>(n)) >> 32));
     }
 
-    inline uint32_t find_in_bucket(uint32_t lo, uint32_t hi, uint32_t suf) const noexcept {
-        if (lo == hi) return UINT32_MAX;
-        uint32_t n = hi - lo;
-        if (n <= 16U) {
-            for (uint32_t i = lo; i < hi; ++i) {
+    inline uint64_t find_in_bucket(uint64_t lo, uint64_t hi, uint32_t suf) const noexcept {
+        if (lo == hi) return UINT64_MAX;
+        uint64_t n = hi - lo;
+        if (n <= 16ULL) {
+            for (uint64_t i = lo; i < hi; ++i) {
                 uint32_t cur = key_suf[i];
-                if (cur >= suf) return (cur == suf) ? i : UINT32_MAX;
+                if (cur >= suf) return (cur == suf) ? i : UINT64_MAX;
             }
-            return UINT32_MAX;
+            return UINT64_MAX;
         }
         // Suffixes come from uniform splitmix64 bits: probe the interpolated rank first,
         // scan a tight local window, and fall back to exact branchless lower_bound on skew.
-        uint32_t est = lo + static_cast<uint32_t>((static_cast<uint64_t>(suf) * static_cast<uint64_t>(n)) >> 32);
+        uint64_t est = lo + static_cast<uint64_t>((static_cast<__uint128_t>(suf) * static_cast<__uint128_t>(n)) >> 32);
         uint32_t cur = key_suf[est];
         if (cur == suf) return est;
         if (cur < suf) {
-            uint32_t lim = std::min(hi, est + 17U);
-            for (uint32_t i = est + 1U; i < lim; ++i) {
+            uint64_t lim = std::min<uint64_t>(hi, est + 17ULL);
+            for (uint64_t i = est + 1ULL; i < lim; ++i) {
                 uint32_t v = key_suf[i];
-                if (v >= suf) return (v == suf) ? i : UINT32_MAX;
+                if (v >= suf) return (v == suf) ? i : UINT64_MAX;
             }
             lo = lim;
         } else {
-            uint32_t lim = (est > lo + 16U) ? (est - 16U) : lo;
-            for (uint32_t i = est; i-- > lim;) {
+            uint64_t lim = (est > lo + 16ULL) ? (est - 16ULL) : lo;
+            for (uint64_t i = est; i-- > lim;) {
                 uint32_t v = key_suf[i];
-                if (v <= suf) return (v == suf) ? i : UINT32_MAX;
+                if (v <= suf) return (v == suf) ? i : UINT64_MAX;
             }
             hi = lim;
         }
-        uint32_t end = hi;
+        uint64_t end = hi;
         while (lo < hi) {
-            uint32_t mid = lo + ((hi - lo) >> 1);
-            if (key_suf[mid] < suf) lo = mid + 1;
+            uint64_t mid = lo + ((hi - lo) >> 1);
+            if (key_suf[mid] < suf) lo = mid + 1ULL;
             else hi = mid;
         }
-        return (lo < end && key_suf[lo] == suf) ? lo : UINT32_MAX;
+        return (lo < end && key_suf[lo] == suf) ? lo : UINT64_MAX;
     }
 
     inline bool lookup(uint64_t h, const uint64_t*& out_ptr, uint32_t& out_cnt,
@@ -768,47 +1155,23 @@ struct RadixTableView {
         if (key >= max_key) return false;
         uint32_t pre = static_cast<uint32_t>(key >> 32);
         uint32_t suf = static_cast<uint32_t>(key & 0xFFFFFFFFULL);
-        uint32_t lo = prefix[pre];
-        uint32_t hi = prefix[pre + 1];
-        if (lo == hi) return false;
-        // Linear scan for tiny buckets (<= 16), binary search otherwise.
-        if (hi - lo <= 16U) {
-            for (uint32_t i = lo; i < hi; ++i) {
-                uint32_t cur = key_suf[i];
-                if (cur >= suf) {
-                    if (cur != suf) return false;
-                    uint64_t v = val[i];
-                    if ((v & MULTI_BIT) == 0ULL) {
-                        inline_buf = v;
-                        out_ptr = &inline_buf;
-                        out_cnt = 1;
-                    } else {
-                        out_ptr = overflow + (v & ((1ULL << 40) - 1ULL));
-                        out_cnt = static_cast<uint32_t>((v >> 40) & ((1ULL << 23) - 1ULL));
-                    }
-                    return true;
-                }
-            }
-            return false;
+        uint64_t lo = get_prefix(pre);
+        uint64_t hi = get_prefix(pre + 1U);
+        uint64_t idx_pos = find_in_bucket(lo, hi, suf);
+        if (idx_pos == UINT64_MAX) return false;
+        uint64_t v = val[idx_pos];
+        if ((v & MULTI_BIT) == 0ULL) {
+            inline_buf = v;
+            out_ptr = &inline_buf;
+            out_cnt = 1;
+        } else {
+            uint64_t off = 0ULL;
+            uint32_t cnt = 0U;
+            decode_overflow_hdr(format_version, v, off, cnt);
+            out_ptr = overflow + off;
+            out_cnt = cnt;
         }
-        while (lo < hi) {
-            uint32_t mid = lo + ((hi - lo) >> 1);
-            if (key_suf[mid] < suf) lo = mid + 1;
-            else hi = mid;
-        }
-        if (lo < prefix[pre + 1] && key_suf[lo] == suf) {
-            uint64_t v = val[lo];
-            if ((v & MULTI_BIT) == 0ULL) {
-                inline_buf = v;
-                out_ptr = &inline_buf;
-                out_cnt = 1;
-            } else {
-                out_ptr = overflow + (v & ((1ULL << 40) - 1ULL));
-                out_cnt = static_cast<uint32_t>((v >> 40) & ((1ULL << 23) - 1ULL));
-            }
-            return true;
-        }
-        return false;
+        return true;
     }
 };
 

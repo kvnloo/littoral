@@ -101,7 +101,7 @@ def mini_index(tmp_path_factory: pytest.TempPathFactory):
 
 
 def test_version_and_cli_help():
-    assert littoral.__version__ == "0.4.1"
+    assert littoral.__version__ == "0.5.0"
     p = subprocess.run([sys.executable, "-m", "littoral.cli", "--version"], capture_output=True, text=True)
     assert p.returncode == 0
     assert littoral.__version__ in p.stdout
@@ -1055,7 +1055,8 @@ def test_rising_depth_null_and_virtual_length_overflow(tmp_path: Path):
     with open(td / "many.fa", "w") as f:
         for i in range(66000): f.write(f">k{i}\nACGTACGTACGTACGTACGTACGTA\n")
     (td / "man_big.tsv").write_text("genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\n" + f"gb\t{td/'many.fa'}\t101\t101\t10\t1\tbacteria\t{66000*25}\tBig contig set\n")
-    assert subprocess.run([str(binary), "build", "--manifest", str(td/"man_big.tsv"), "--taxonomy", str(td/"tax.tsv"), "--out", str(td/"big.lit"), "--threads", "1"], capture_output=True).returncode == 2
+    # Format v3 auto-widens per-genome pos_shift (here to 7 -> 4.29 Gb span) so 2.16 Gb virtual genomes build cleanly.
+    assert subprocess.run([str(binary), "build", "--manifest", str(td/"man_big.tsv"), "--taxonomy", str(td/"tax.tsv"), "--out", str(td/"big.lit"), "--threads", "1"], capture_output=True).returncode == 0
 
 
 def test_fixed_outranker_masking_and_dtp_4096_monotone(tmp_path: Path):

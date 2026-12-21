@@ -1,4 +1,4 @@
-# Permanent regression tests for LITTORAL v0.4.1 Track A (polish, heap compaction, spill reduction, fadvise).
+# Permanent regression tests for LITTORAL v0.4.1 v0.4.1 heap/spill/eviction (polish, heap compaction, spill reduction, fadvise).
 from __future__ import annotations
 
 import os

@@ -131,7 +131,7 @@ inline double inv_t_sf(double alpha, int df) noexcept {
         }
         x = nx;
     }
-    return 0.5 * (lo + hi);
+    return x;
 }
 
 // Log-space Poisson survival function log P(Poisson(mu) >= k), exact via series/Lentz.

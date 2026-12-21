@@ -214,8 +214,8 @@ struct StreamArchive {
             return false;
         }
         const uint64_t prefix_bytes = sizeof(IDX_MAGIC) + sizeof(uint64_t);
-        const uint64_t tail_bytes = sizeof(IndexHeaderDisk) + sizeof(IDX_END_MAGIC);
-        if (stamp.size < prefix_bytes + tail_bytes) {
+        const uint64_t min_tail_bytes = sizeof(IndexHeaderDiskV2) + sizeof(IDX_END_MAGIC);
+        if (stamp.size < prefix_bytes + min_tail_bytes) {
             err = "index file is too small / corrupt: " + path;
             close();
             return false;
@@ -239,58 +239,133 @@ struct StreamArchive {
             close();
             return false;
         }
-        if (meta_len > stamp.size - prefix_bytes - tail_bytes) {
+        if (meta_len > stamp.size - prefix_bytes - min_tail_bytes) {
             err = "corrupt index metadata length";
             close();
             return false;
         }
         const uint64_t hdr_off = align_up(prefix_bytes + meta_len, 8ULL);
-        if (hdr_off > stamp.size - tail_bytes) {
+        if (hdr_off > stamp.size - min_tail_bytes) {
             err = "corrupt index aligned header offset";
             close();
             return false;
         }
-        if (!pread_exact(fd, &hdr, sizeof(IndexHeaderDisk), hdr_off, err)) {
+        uint32_t fmt_ver = 0U;
+        if (!pread_exact(fd, &fmt_ver, sizeof(fmt_ver), hdr_off, err)) {
             close();
             return false;
         }
-        IndexHeaderDisk chk = hdr;
-        chk.header_checksum = 0;
-        if (fnv1a_64(&chk, sizeof(chk)) != hdr.header_checksum) {
-            err = "index header checksum mismatch";
-            close();
-            return false;
-        }
-        if (hdr.format_version != FORMAT_VERSION || hdr.k_mer != K_MER ||
-            hdr.s_mer != S_MER || hdr.t_off != T_OFF) {
-            err = "incompatible index format/parameters";
-            close();
-            return false;
-        }
-        if (hdr.total_file_bytes != stamp.size) {
-            err = "index file size mismatch";
-            close();
-            return false;
-        }
-        if (hdr.n_keys > LITTORAL_MAX_MAIN_KEYS || hdr.n_amr_keys > LITTORAL_MAX_AMR_KEYS ||
-            hdr.n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES || hdr.n_amr_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
-            hdr.total_sketch_hashes > LITTORAL_MAX_SKETCH_HASHES ||
-            hdr.n_genomes > LITTORAL_MAX_ENTITIES || hdr.n_amr > LITTORAL_MAX_ENTITIES) {
-            err = "index header counts exceed format addressing limits";
-            close();
-            return false;
-        }
-        {
-            const size_t read_mlen = static_cast<size_t>(std::min<uint64_t>(meta_len, 1ULL << 20));
-            std::string mbuf(read_mlen, '\0');
-            if (read_mlen > 0 && !pread_exact(fd, mbuf.data(), read_mlen, prefix_bytes, err)) {
+        if (fmt_ver == FORMAT_VERSION_V2) {
+            IndexHeaderDiskV2 h2{};
+            if (!pread_exact(fd, &h2, sizeof(IndexHeaderDiskV2), hdr_off, err)) {
                 close();
                 return false;
             }
-            canonical_contigs = (mbuf.find("\"canonical_contigs\":true") != std::string::npos);
+            IndexHeaderDiskV2 chk = h2;
+            chk.header_checksum = 0;
+            if (fnv1a_64(&chk, sizeof(chk)) != h2.header_checksum) {
+                err = "index header checksum mismatch";
+                close();
+                return false;
+            }
+            if (h2.k_mer != K_MER || h2.s_mer != S_MER || h2.t_off != T_OFF) {
+                err = "incompatible index format/parameters";
+                close();
+                return false;
+            }
+            if (h2.total_file_bytes != stamp.size) {
+                err = "index file size mismatch";
+                close();
+                return false;
+            }
+            if (h2.n_keys > static_cast<uint64_t>(UINT32_MAX) - 1ULL ||
+                h2.n_amr_keys > static_cast<uint64_t>(UINT32_MAX) - 1ULL ||
+                h2.n_overflow > ((1ULL << 40) - 1ULL) ||
+                h2.n_amr_overflow > ((1ULL << 40) - 1ULL) ||
+                h2.total_sketch_hashes > static_cast<uint64_t>(UINT32_MAX) ||
+                h2.n_genomes > 0xFFFFFU || h2.n_amr > 0xFFFFFU) {
+                err = "v2 index header counts exceed format addressing limits";
+                close();
+                return false;
+            }
+            {
+                const size_t read_mlen = static_cast<size_t>(std::min<uint64_t>(meta_len, 1ULL << 20));
+                std::string mbuf(read_mlen, '\0');
+                if (read_mlen > 0 && !pread_exact(fd, mbuf.data(), read_mlen, prefix_bytes, err)) {
+                    close();
+                    return false;
+                }
+                canonical_contigs = (mbuf.find("\"canonical_contigs\":true") != std::string::npos);
+            }
+            hdr = header_v2_to_v3(h2, hdr_off, meta_len, canonical_contigs);
+            begin = hdr_off + sizeof(IndexHeaderDiskV2);
+        } else if (fmt_ver == FORMAT_VERSION) {
+            const uint64_t tail_bytes_v3 = sizeof(IndexHeaderDiskV3) + sizeof(IDX_END_MAGIC);
+            if (meta_len > (1ULL << 20) || hdr_off > stamp.size - tail_bytes_v3) {
+                err = "corrupt v3 index metadata length or header offset";
+                close();
+                return false;
+            }
+            const size_t pre_total = static_cast<size_t>(hdr_off + sizeof(IndexHeaderDiskV3));
+            std::vector<uint8_t> pre_buf(pre_total);
+            if (!pread_exact(fd, pre_buf.data(), pre_total, 0ULL, err)) {
+                close();
+                return false;
+            }
+            std::memcpy(&hdr, pre_buf.data() + hdr_off, sizeof(IndexHeaderDiskV3));
+            if (hdr.hdr_off != hdr_off || hdr.meta_len != meta_len) {
+                err = "v3 index header offset/meta_len mismatch";
+                close();
+                return false;
+            }
+            for (uint64_t p = prefix_bytes + meta_len; p < hdr_off; ++p) {
+                if (pre_buf[static_cast<size_t>(p)] != 0U) {
+                    err = "corrupt non-zero padding before v3 index header";
+                    close();
+                    return false;
+                }
+            }
+            std::memset(pre_buf.data() + hdr_off + offsetof(IndexHeaderDiskV3, header_checksum), 0, sizeof(uint64_t));
+            if (fnv1a_64(pre_buf.data(), pre_buf.size()) != hdr.header_checksum) {
+                err = "index header checksum mismatch";
+                close();
+                return false;
+            }
+            if (hdr.k_mer != K_MER || hdr.s_mer != S_MER || hdr.t_off != T_OFF ||
+                hdr.reserved0 != 0U || (hdr.flags & ~HDR_FLAGS_KNOWN_V3) != 0U) {
+                err = "incompatible v3 index format/parameters or flags";
+                close();
+                return false;
+            }
+            if (hdr.prefix_bits < static_cast<uint32_t>(PREFIX_BITS_MIN) ||
+                hdr.prefix_bits > static_cast<uint32_t>(PREFIX_BITS_MAX) ||
+                hdr.amr_prefix_bits < static_cast<uint32_t>(AMR_PREFIX_BITS_MIN) ||
+                hdr.amr_prefix_bits > static_cast<uint32_t>(AMR_PREFIX_BITS_MAX)) {
+                err = "corrupt v3 index prefix_bits out of range";
+                close();
+                return false;
+            }
+            if (hdr.total_file_bytes != stamp.size) {
+                err = "index file size mismatch";
+                close();
+                return false;
+            }
+            if (hdr.n_keys > LITTORAL_MAX_MAIN_KEYS || hdr.n_amr_keys > LITTORAL_MAX_AMR_KEYS ||
+                hdr.n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES || hdr.n_amr_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
+                hdr.total_sketch_hashes > LITTORAL_MAX_SKETCH_HASHES ||
+                hdr.n_genomes > LITTORAL_MAX_ENTITIES || hdr.n_amr > LITTORAL_MAX_ENTITIES) {
+                err = "v3 index header counts exceed format addressing limits";
+                close();
+                return false;
+            }
+            canonical_contigs = ((hdr.flags & HDR_FLAG_CANONICAL_CONTIGS) != 0U);
+            begin = hdr_off + sizeof(IndexHeaderDiskV3);
+        } else {
+            err = "incompatible index format version";
+            close();
+            return false;
         }
 
-        begin = hdr_off + sizeof(IndexHeaderDisk);
         end = stamp.size - sizeof(IDX_END_MAGIC);
         if (begin > end) {
             err = "corrupt index body bounds";
@@ -311,16 +386,23 @@ struct StreamArchive {
             return false;
         }
 
+        const bool is_v2 = (hdr.format_version == FORMAT_VERSION_V2);
+        const uint64_t genome_disk_sz = is_v2 ? sizeof(GenomeDiskV2) : sizeof(GenomeDiskV3);
+        const uint64_t prefix_elem_sz = is_v2 ? sizeof(uint32_t) : sizeof(uint64_t);
+        const uint64_t prefix_align = is_v2 ? 4ULL : 8ULL;
+        const uint64_t main_prefix_cnt = (1ULL << hdr.prefix_bits) + 1ULL;
+        const uint64_t amr_prefix_cnt = (1ULL << hdr.amr_prefix_bits) + 1ULL;
+
         uint64_t e_gen = 0, e_sp = 0, e_tx = 0, e_amr = 0, e_str = 0, e_sk = 0, e_hb = 0;
         uint64_t e_pre = 0, e_ks = 0, e_vl = 0, e_ov = 0;
-        if (!check_sec(hdr.off_genomes, hdr.n_genomes, sizeof(GenomeDisk), 8, e_gen) ||
+        if (!check_sec(hdr.off_genomes, hdr.n_genomes, genome_disk_sz, 8, e_gen) ||
             !check_sec(hdr.off_species, hdr.n_species, sizeof(SpeciesDisk), 8, e_sp) ||
             !check_sec(hdr.off_taxa, hdr.n_taxa, sizeof(TaxonDisk), 8, e_tx) ||
             !check_sec(hdr.off_amr, hdr.n_amr, sizeof(AmrDisk), 8, e_amr) ||
             !check_sec(hdr.off_str_pool, hdr.str_pool_bytes, 1, 1, e_str) ||
             !check_sec(hdr.off_sketch_hashes, hdr.total_sketch_hashes, sizeof(uint32_t), 4, e_sk) ||
             !check_sec(hdr.off_host_bloom, hdr.host_n_blocks, 64ULL, 64, e_hb) ||
-            !check_sec(hdr.off_prefix, PREFIX_SIZE + 1ULL, sizeof(uint32_t), 4, e_pre) ||
+            !check_sec(hdr.off_prefix, main_prefix_cnt, prefix_elem_sz, prefix_align, e_pre) ||
             !check_sec(hdr.off_key_suf, hdr.n_keys, sizeof(uint32_t), 4, e_ks) ||
             !check_sec(hdr.off_val, hdr.n_keys, sizeof(uint64_t), 8, e_vl) ||
             !check_sec(hdr.off_overflow, hdr.n_overflow, sizeof(uint64_t), 8, e_ov)) {
@@ -337,9 +419,19 @@ struct StreamArchive {
             return false;
         }
 
+        uint64_t e_rm = e_ov;
+        if (header_query_side_decoys(hdr) && rev_mask_words(hdr) > 0ULL) {
+            const uint64_t off_rm = rev_mask_offset(hdr);
+            if (off_rm < e_ov || !check_sec(off_rm, rev_mask_words(hdr), sizeof(uint64_t), 8, e_rm)) {
+                err = "corrupt rev_mask section offsets";
+                close();
+                return false;
+            }
+        }
+
         if (hdr.has_amr) {
             uint64_t e_ap = 0, e_aks = 0, e_avl = 0, e_aov = 0;
-            if (!check_sec(hdr.off_amr_prefix, AMR_PREFIX_SIZE + 1ULL, sizeof(uint32_t), 4, e_ap) ||
+            if (!check_sec(hdr.off_amr_prefix, amr_prefix_cnt, prefix_elem_sz, prefix_align, e_ap) ||
                 !check_sec(hdr.off_amr_key_suf, hdr.n_amr_keys, sizeof(uint32_t), 4, e_aks) ||
                 !check_sec(hdr.off_amr_val, hdr.n_amr_keys, sizeof(uint64_t), 8, e_avl) ||
                 !check_sec(hdr.off_amr_overflow, hdr.n_amr_overflow, sizeof(uint64_t), 8, e_aov)) {
@@ -349,14 +441,22 @@ struct StreamArchive {
             }
             const uint64_t amr_min = std::min<uint64_t>({hdr.off_amr_prefix, hdr.off_amr_key_suf, hdr.off_amr_val,
                                                          hdr.n_amr_overflow > 0 ? hdr.off_amr_overflow : hdr.off_amr_val});
-            if (e_ov > amr_min) {
-                err = "overlapping overflow and AMR sections";
+            if (e_rm > amr_min) {
+                err = "overlapping overflow/rev_mask and AMR sections";
                 close();
                 return false;
             }
             tail_start = amr_min;
         } else {
             tail_start = end;
+        }
+        if ((hdr.flags & HDR_FLAG_HAS_CHUNK_INDEX) != 0U) {
+            uint64_t e_ci = 0;
+            if (!check_sec(hdr.off_chunk_index, hdr.n_chunk_entries, sizeof(ChunkIndexEntryV3), 8, e_ci)) {
+                err = "corrupt chunk index section offsets";
+                close();
+                return false;
+            }
         }
         return true;
     }
@@ -716,22 +816,32 @@ struct StreamCursor {
 // prefix[PREFIX_SIZE] == n_keys.
 struct RollingRankDirectory {
     StreamCursor ranks;
+    bool is_u64 = false;
     uint64_t count = 0;
     uint64_t total = 0;
     uint64_t used = 0;
     uint64_t left = 0;
     uint64_t right = 0;
 
+    bool read_rank(uint64_t idx, uint64_t& out, std::string& err) {
+        if (is_u64) return ranks.get<uint64_t>(idx, out, err);
+        uint32_t v32 = 0U;
+        if (!ranks.get<uint32_t>(idx, v32, err)) return false;
+        out = static_cast<uint64_t>(v32);
+        return true;
+    }
+
     bool init(const StreamArchive& a, ReadOnceAccounting& acc, uint64_t units, std::string& err) {
-        count = PREFIX_SIZE;
+        is_u64 = (a.hdr.format_version != FORMAT_VERSION_V2);
+        count = 1ULL << a.hdr.prefix_bits;
         total = a.hdr.n_keys;
         used = 0;
         left = 0;
         right = 0;
         if (!ranks.init(a, acc, a.hdr.off_prefix, a.hdr.off_key_suf, units, err)) return false;
-        uint32_t first_val = 0;
-        if (!ranks.get<uint32_t>(0ULL, first_val, err)) return false;
-        if (first_val != 0U) {
+        uint64_t first_val = 0ULL;
+        if (!read_rank(0ULL, first_val, err)) return false;
+        if (first_val != 0ULL) {
             err = "corrupt index prefix directory (prefix[0] != 0)";
             return false;
         }
@@ -744,14 +854,14 @@ struct RollingRankDirectory {
             return false;
         }
         while (used <= index) {
-            uint32_t v = 0;
-            if (!ranks.get<uint32_t>(++used, v, err)) return false;
-            if (static_cast<uint64_t>(v) < right || static_cast<uint64_t>(v) > total) {
+            uint64_t v = 0ULL;
+            if (!read_rank(++used, v, err)) return false;
+            if (v < right || v > total) {
                 err = "corrupt index prefix directory (nonmonotone or exceeds n_keys)";
                 return false;
             }
             left = right;
-            right = static_cast<uint64_t>(v);
+            right = v;
         }
         lo_out = left;
         hi_out = right;
@@ -764,7 +874,7 @@ struct RollingRankDirectory {
             if (!interval(count - 1ULL, dummy_l, dummy_r, err)) return false;
         }
         if (right != total || used != count) {
-            err = "corrupt index prefix directory (prefix[2^22] != n_keys)";
+            err = "corrupt index prefix directory (prefix[2^b] != n_keys)";
             return false;
         }
         return ranks.drain(err);
@@ -862,6 +972,7 @@ struct ExternalKeySorter {
     };
 
     int fd = -1;
+    uint64_t key_limit = KEY54_LIMIT;
     uint64_t per_page = 512;
     uint64_t run_limit = 0;
     uint64_t spill_bytes = 0;
@@ -896,8 +1007,9 @@ struct ExternalKeySorter {
         return r * b;
     }
 
-    bool init(uint64_t n_est, uint64_t page_bytes, std::string& err) {
+    bool init(uint64_t n_est, uint64_t page_bytes, std::string& err, uint64_t key_limit_ = KEY54_LIMIT) {
         close();
+        key_limit = key_limit_;
         if (page_bytes < 8ULL || (page_bytes % 8ULL) != 0ULL) {
             err = "invalid external sort page size";
             return false;
@@ -944,13 +1056,13 @@ struct ExternalKeySorter {
         return true;
     }
 
-    bool push(uint64_t key54, std::string& err) {
-        if (key54 >= KEY54_LIMIT) {
-            err = "query key exceeds 54-bit key domain";
+    bool push(uint64_t key, std::string& err) {
+        if (key >= key_limit) {
+            err = "query key exceeds key domain";
             return false;
         }
         ++input_count;
-        buf.push_back(key54);
+        buf.push_back(key);
         if (buf.size() >= run_limit) {
             return flush_run(err);
         }
@@ -1034,7 +1146,17 @@ struct StreamSession {
         const auto& h = archive.hdr;
         const uint64_t wu = std::max<uint64_t>(1ULL, window_units);
         bool init_ok = false;
-        if (h.has_amr) {
+        const bool has_rm = header_query_side_decoys(h) && rev_mask_bytes(h) > 0ULL;
+        const uint64_t off_rm = rev_mask_offset(h);
+        if (has_rm && h.has_amr) {
+            init_ok = acc.init(archive,
+                {h.off_prefix, h.off_key_suf, h.off_val, h.off_overflow, off_rm, archive.tail_start},
+                drop_cache, threads, err);
+        } else if (has_rm) {
+            init_ok = acc.init(archive,
+                {h.off_prefix, h.off_key_suf, h.off_val, h.off_overflow, off_rm},
+                drop_cache, threads, err);
+        } else if (h.has_amr) {
             init_ok = acc.init(archive,
                 {h.off_prefix, h.off_key_suf, h.off_val, h.off_overflow, archive.tail_start},
                 drop_cache, threads, err);
@@ -1053,8 +1175,10 @@ struct StreamSession {
         StreamCursor front;
         if (!front.init(archive, acc, archive.begin, h.off_prefix, wu, err)) { archive.close(); return false; }
 
+        const bool is_v2 = (h.format_version == FORMAT_VERSION_V2);
+        const uint64_t genome_disk_sz = is_v2 ? sizeof(GenomeDiskV2) : sizeof(GenomeDiskV3);
         uint64_t meta_end = archive.begin;
-        meta_end = std::max(meta_end, h.off_genomes + static_cast<uint64_t>(h.n_genomes) * sizeof(GenomeDisk));
+        meta_end = std::max(meta_end, h.off_genomes + static_cast<uint64_t>(h.n_genomes) * genome_disk_sz);
         meta_end = std::max(meta_end, h.off_species + static_cast<uint64_t>(h.n_species) * sizeof(SpeciesDisk));
         meta_end = std::max(meta_end, h.off_taxa + static_cast<uint64_t>(h.n_taxa) * sizeof(TaxonDisk));
         meta_end = std::max(meta_end, h.off_amr + static_cast<uint64_t>(h.n_amr) * sizeof(AmrDisk));
@@ -1071,12 +1195,30 @@ struct StreamSession {
                 idx.close(); archive.close(); return false;
             }
             const uint8_t* mb = idx.stream_meta_buf_.data();
-            idx.genomes = reinterpret_cast<const GenomeDisk*>(mb + (h.off_genomes - archive.begin));
+            if (is_v2) {
+                const GenomeDiskV2* g2 = reinterpret_cast<const GenomeDiskV2*>(mb + (h.off_genomes - archive.begin));
+                idx.compat_genomes_.resize(h.n_genomes);
+                for (uint32_t g = 0; g < h.n_genomes; ++g) idx.compat_genomes_[g] = genome_v2_to_v3(g2[g]);
+                idx.genomes = idx.compat_genomes_.data();
+            } else {
+                idx.genomes = reinterpret_cast<const GenomeDiskV3*>(mb + (h.off_genomes - archive.begin));
+            }
             idx.species = reinterpret_cast<const SpeciesDisk*>(mb + (h.off_species - archive.begin));
             idx.taxa = reinterpret_cast<const TaxonDisk*>(mb + (h.off_taxa - archive.begin));
             idx.amr = reinterpret_cast<const AmrDisk*>(mb + (h.off_amr - archive.begin));
             idx.str_pool = reinterpret_cast<const char*>(mb + (h.off_str_pool - archive.begin));
             idx.sketch_hashes = reinterpret_cast<const uint32_t*>(mb + (h.off_sketch_hashes - archive.begin));
+            idx.genome_pos_shifts_.resize(h.n_genomes);
+            for (uint32_t g = 0; g < h.n_genomes; ++g) {
+                const uint8_t ps = idx.genomes[g].pos_shift;
+                if (ps < POS_SHIFT_MIN || ps > POS_SHIFT_MAX ||
+                    idx.genomes[g].sketch_offset > h.total_sketch_hashes ||
+                    static_cast<uint64_t>(idx.genomes[g].sketch_size) > h.total_sketch_hashes - idx.genomes[g].sketch_offset) {
+                    err = "corrupt genome metadata (pos_shift or sketch bounds)";
+                    idx.close(); archive.close(); return false;
+                }
+                idx.genome_pos_shifts_[g] = ps;
+            }
         }
 
         if (h.has_host && h.host_n_blocks > 0ULL) {
@@ -1111,10 +1253,22 @@ struct StreamSession {
 
             if (h.n_amr_keys > 0ULL) {
                 const uint8_t* ab = idx.stream_amr_buf_.data();
-                idx.amr_tbl.prefix = reinterpret_cast<const uint32_t*>(ab + (h.off_amr_prefix - archive.tail_start));
-                if (!MappedIndex::validate_prefix_array(idx.amr_tbl.prefix, AMR_PREFIX_SIZE, h.n_amr_keys)) {
-                    err = "corrupt AMR prefix directory";
-                    idx.close(); archive.close(); return false;
+                idx.amr_tbl = RadixTableView{};
+                idx.amr_tbl.format_version = h.format_version;
+                idx.amr_tbl.prefix_bits = h.amr_prefix_bits;
+                idx.amr_tbl.key_shift = 64 - static_cast<int>(h.amr_prefix_bits + 32U);
+                if (is_v2) {
+                    idx.amr_tbl.prefix32 = reinterpret_cast<const uint32_t*>(ab + (h.off_amr_prefix - archive.tail_start));
+                    if (!MappedIndex::validate_prefix_array(idx.amr_tbl.prefix32, 1ULL << h.amr_prefix_bits, h.n_amr_keys)) {
+                        err = "corrupt AMR prefix directory";
+                        idx.close(); archive.close(); return false;
+                    }
+                } else {
+                    idx.amr_tbl.prefix64 = reinterpret_cast<const uint64_t*>(ab + (h.off_amr_prefix - archive.tail_start));
+                    if (!MappedIndex::validate_prefix_array(idx.amr_tbl.prefix64, 1ULL << h.amr_prefix_bits, h.n_amr_keys)) {
+                        err = "corrupt AMR prefix directory";
+                        idx.close(); archive.close(); return false;
+                    }
                 }
                 idx.amr_tbl.key_suf = reinterpret_cast<const uint32_t*>(ab + (h.off_amr_key_suf - archive.tail_start));
                 idx.amr_tbl.val = reinterpret_cast<const uint64_t*>(ab + (h.off_amr_val - archive.tail_start));
@@ -1125,20 +1279,23 @@ struct StreamSession {
                 for (uint64_t i = 0; i < h.n_amr_keys; ++i) {
                     const uint64_t v = idx.amr_tbl.val[i];
                     if ((v & MULTI_BIT) != 0ULL) {
-                        const uint64_t off = v & ((1ULL << 40) - 1ULL);
-                        const uint64_t cnt = (v >> 40) & ((1ULL << 23) - 1ULL);
-                        if (cnt < 2ULL || off > h.n_amr_overflow || cnt > h.n_amr_overflow - off) {
+                        uint64_t off = 0ULL;
+                        uint32_t cnt = 0U;
+                        decode_overflow_hdr(h.format_version, v, off, cnt);
+                        if (cnt < 2U || off > h.n_amr_overflow || static_cast<uint64_t>(cnt) > h.n_amr_overflow - off) {
                             err = "corrupt AMR overflow offset";
                             idx.close(); archive.close(); return false;
                         }
                     }
                 }
-                idx.amr_tbl.key_shift = AMR_KEY50_SHIFT;
                 idx.amr_tbl.valid = true;
             }
         }
 
-        idx.main_tbl.key_shift = KEY54_SHIFT;
+        idx.main_tbl = RadixTableView{};
+        idx.main_tbl.format_version = h.format_version;
+        idx.main_tbl.prefix_bits = h.prefix_bits;
+        idx.main_tbl.key_shift = 64 - static_cast<int>(h.prefix_bits + 32U);
         idx.main_tbl.valid = (h.n_keys > 0ULL);
         open_ok = true;
         return true;

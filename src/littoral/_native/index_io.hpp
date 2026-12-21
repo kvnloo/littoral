@@ -1,22 +1,25 @@
 #pragma once
 #include <string_view>
 #ifndef LITTORAL_MAX_MAIN_KEYS
-#define LITTORAL_MAX_MAIN_KEYS (static_cast<uint64_t>(UINT32_MAX) - 1ULL)
+#define LITTORAL_MAX_MAIN_KEYS ((1ULL << 48) - 1ULL)
 #endif
 #ifndef LITTORAL_MAX_OVERFLOW_ENTRIES
-#define LITTORAL_MAX_OVERFLOW_ENTRIES ((1ULL << 40) - 1ULL)
+#define LITTORAL_MAX_OVERFLOW_ENTRIES ((1ULL << 47) - 1ULL)
 #endif
 #ifndef LITTORAL_MAX_OVERFLOW_COUNT
-#define LITTORAL_MAX_OVERFLOW_COUNT ((1ULL << 23) - 1ULL)
+#define LITTORAL_MAX_OVERFLOW_COUNT ((1ULL << 16) - 1ULL)
 #endif
 #ifndef LITTORAL_MAX_SKETCH_HASHES
-#define LITTORAL_MAX_SKETCH_HASHES (static_cast<uint64_t>(UINT32_MAX))
+#define LITTORAL_MAX_SKETCH_HASHES ((1ULL << 48) - 1ULL)
 #endif
 #ifndef LITTORAL_MAX_AMR_KEYS
-#define LITTORAL_MAX_AMR_KEYS (static_cast<uint64_t>(UINT32_MAX) - 1ULL)
+#define LITTORAL_MAX_AMR_KEYS ((1ULL << 48) - 1ULL)
 #endif
 #ifndef LITTORAL_MAX_ENTITIES
-#define LITTORAL_MAX_ENTITIES (static_cast<uint64_t>(0xFFFFFU))
+#define LITTORAL_MAX_ENTITIES (static_cast<uint64_t>(0xFFFFFFU))
+#endif
+#ifndef LITTORAL_MAX_GENOME_VIRT_BP
+#define LITTORAL_MAX_GENOME_VIRT_BP ((1ULL << 25) << 12)
 #endif
 
 // LITTORAL: streaming 64-shard index builder & safe mmap index reader.
@@ -58,6 +61,7 @@ struct BuildConfig {
     std::vector<std::string> host_paths;
     std::string amr_path;
     int threads = 1;
+    bool query_side_decoys = false;
 };
 
 struct ShardRec {
@@ -149,12 +153,13 @@ public:
         return true;
     }
 
-    static bool validate_prefix_array(const uint32_t* p, uint64_t n_buckets, uint64_t expected_keys) noexcept {
+    template <typename PrefixT>
+    static bool validate_prefix_array(const PrefixT* p, uint64_t n_buckets, uint64_t expected_keys) noexcept {
         if (!p) return false;
-        if (p[0] != 0U || static_cast<uint64_t>(p[n_buckets]) != expected_keys) return false;
-        uint32_t prev = 0U;
+        if (static_cast<uint64_t>(p[0]) != 0ULL || static_cast<uint64_t>(p[n_buckets]) != expected_keys) return false;
+        uint64_t prev = 0ULL;
         for (uint64_t i = 1ULL; i <= n_buckets; ++i) {
-            const uint32_t cur = p[i];
+            const uint64_t cur = static_cast<uint64_t>(p[i]);
             if (cur < prev) return false;
             prev = cur;
         }
@@ -172,22 +177,25 @@ public:
             err = "index path is not a regular file: " + path;
             return false;
         }
-        if (static_cast<uint64_t>(st.st_size) < sizeof(IDX_MAGIC) + sizeof(uint64_t) + sizeof(IndexHeaderDisk) + sizeof(IDX_END_MAGIC)) {
+        const uint64_t prefix_bytes = sizeof(IDX_MAGIC) + sizeof(uint64_t);
+        const uint64_t min_tail_bytes = sizeof(IndexHeaderDiskV2) + sizeof(IDX_END_MAGIC);
+        if (static_cast<uint64_t>(st.st_size) < prefix_bytes + min_tail_bytes) {
             err = "index file is too small / corrupt: " + path;
             return false;
         }
         size_ = static_cast<size_t>(st.st_size);
+        const uint64_t sz64 = static_cast<uint64_t>(size_);
         fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
         if (fd_ < 0) {
             err = "cannot open index: " + path;
             return false;
         }
 
-        // Read header & trailing magic via pread(2) — never mmap the entire multi-GB file at once.
+        // Read leading magic + meta_len and trailing magic via pread(2) — never mmap the entire multi-GB file at once.
         char head_buf[sizeof(IDX_MAGIC) + sizeof(uint64_t)];
         char tail_magic[sizeof(IDX_END_MAGIC)];
         if (!pread_exact(fd_, head_buf, sizeof(head_buf), 0ULL) ||
-            !pread_exact(fd_, tail_magic, sizeof(tail_magic), static_cast<uint64_t>(size_) - sizeof(IDX_END_MAGIC))) {
+            !pread_exact(fd_, tail_magic, sizeof(tail_magic), sz64 - sizeof(IDX_END_MAGIC))) {
             err = "cannot read index magic: " + path;
             close();
             return false;
@@ -204,68 +212,146 @@ public:
         }
         uint64_t meta_len = 0;
         std::memcpy(&meta_len, head_buf + sizeof(IDX_MAGIC), sizeof(meta_len));
-        const uint64_t prefix_bytes = sizeof(IDX_MAGIC) + sizeof(uint64_t);
-        const uint64_t tail_bytes = sizeof(IndexHeaderDisk) + sizeof(IDX_END_MAGIC);
-        if (static_cast<uint64_t>(size_) < prefix_bytes + tail_bytes ||
-            meta_len > static_cast<uint64_t>(size_) - prefix_bytes - tail_bytes) {
+        if (meta_len > sz64 - prefix_bytes - min_tail_bytes) {
             err = "corrupt index metadata length";
             close();
             return false;
         }
-        uint64_t hdr_off = align_up(prefix_bytes + meta_len, 8ULL);
-        if (hdr_off > static_cast<uint64_t>(size_) - tail_bytes) {
+        const uint64_t hdr_off = align_up(prefix_bytes + meta_len, 8ULL);
+        if (hdr_off > sz64 - min_tail_bytes) {
             err = "corrupt index metadata length";
             close();
             return false;
         }
-        if (!pread_exact(fd_, &hdr, sizeof(IndexHeaderDisk), hdr_off)) {
-            err = "cannot read index header";
+        uint32_t fmt_ver = 0U;
+        if (!pread_exact(fd_, &fmt_ver, sizeof(fmt_ver), hdr_off)) {
+            err = "cannot read index format version";
             close();
             return false;
         }
-        IndexHeaderDisk chk_hdr = hdr;
-        chk_hdr.header_checksum = 0;
-        if (fnv1a_64(&chk_hdr, sizeof(chk_hdr)) != hdr.header_checksum) {
-            err = "index header checksum mismatch";
+
+        uint64_t body_start = 0ULL;
+        const uint64_t body_end = sz64 - sizeof(IDX_END_MAGIC);
+        if (fmt_ver == FORMAT_VERSION_V2) {
+            IndexHeaderDiskV2 h2{};
+            if (!pread_exact(fd_, &h2, sizeof(IndexHeaderDiskV2), hdr_off)) {
+                err = "cannot read v2 index header";
+                close();
+                return false;
+            }
+            IndexHeaderDiskV2 chk_hdr = h2;
+            chk_hdr.header_checksum = 0;
+            if (fnv1a_64(&chk_hdr, sizeof(chk_hdr)) != h2.header_checksum) {
+                err = "index header checksum mismatch";
+                close();
+                return false;
+            }
+            if (h2.k_mer != K_MER || h2.s_mer != S_MER || h2.t_off != T_OFF) {
+                err = "incompatible index format/parameters";
+                close();
+                return false;
+            }
+            if (h2.n_keys > static_cast<uint64_t>(UINT32_MAX) - 1ULL ||
+                h2.n_amr_keys > static_cast<uint64_t>(UINT32_MAX) - 1ULL ||
+                h2.n_overflow > ((1ULL << 40) - 1ULL) ||
+                h2.n_amr_overflow > ((1ULL << 40) - 1ULL) ||
+                h2.total_sketch_hashes > static_cast<uint64_t>(UINT32_MAX) ||
+                h2.n_genomes > 0xFFFFFU || h2.n_amr > 0xFFFFFU) {
+                err = "v2 index header counts exceed format addressing limits";
+                close();
+                return false;
+            }
+            if (h2.total_file_bytes != sz64) {
+                err = "index file size mismatch";
+                close();
+                return false;
+            }
+            {
+                const size_t read_mlen = static_cast<size_t>(std::min<uint64_t>(meta_len, 1ULL << 20));
+                std::string mbuf(read_mlen, '\0');
+                if (read_mlen > 0 && !pread_exact(fd_, mbuf.data(), read_mlen, prefix_bytes)) {
+                    err = "cannot read index metadata json";
+                    close();
+                    return false;
+                }
+                canonical_contigs = (mbuf.find("\"canonical_contigs\":true") != std::string::npos);
+            }
+            hdr = header_v2_to_v3(h2, hdr_off, meta_len, canonical_contigs);
+            body_start = hdr_off + sizeof(IndexHeaderDiskV2);
+        } else if (fmt_ver == FORMAT_VERSION) {
+            const uint64_t tail_bytes_v3 = sizeof(IndexHeaderDiskV3) + sizeof(IDX_END_MAGIC);
+            if (meta_len > (1ULL << 20) || hdr_off > sz64 - tail_bytes_v3) {
+                err = "corrupt v3 index metadata length or header offset";
+                close();
+                return false;
+            }
+            const size_t pre_total = static_cast<size_t>(hdr_off + sizeof(IndexHeaderDiskV3));
+            std::vector<uint8_t> pre_buf(pre_total);
+            if (!pread_exact(fd_, pre_buf.data(), pre_total, 0ULL)) {
+                err = "cannot read v3 index prefix and header";
+                close();
+                return false;
+            }
+            std::memcpy(&hdr, pre_buf.data() + hdr_off, sizeof(IndexHeaderDiskV3));
+            if (hdr.hdr_off != hdr_off || hdr.meta_len != meta_len) {
+                err = "v3 index header offset/meta_len mismatch";
+                close();
+                return false;
+            }
+            for (uint64_t p = prefix_bytes + meta_len; p < hdr_off; ++p) {
+                if (pre_buf[static_cast<size_t>(p)] != 0U) {
+                    err = "corrupt non-zero padding before v3 index header";
+                    close();
+                    return false;
+                }
+            }
+            std::memset(pre_buf.data() + hdr_off + offsetof(IndexHeaderDiskV3, header_checksum), 0, sizeof(uint64_t));
+            if (fnv1a_64(pre_buf.data(), pre_buf.size()) != hdr.header_checksum) {
+                err = "index header checksum mismatch";
+                close();
+                return false;
+            }
+            if (hdr.k_mer != K_MER || hdr.s_mer != S_MER || hdr.t_off != T_OFF ||
+                hdr.reserved0 != 0U || (hdr.flags & ~HDR_FLAGS_KNOWN_V3) != 0U) {
+                err = "incompatible v3 index format/parameters or flags";
+                close();
+                return false;
+            }
+            if (hdr.prefix_bits < static_cast<uint32_t>(PREFIX_BITS_MIN) ||
+                hdr.prefix_bits > static_cast<uint32_t>(PREFIX_BITS_MAX) ||
+                hdr.amr_prefix_bits < static_cast<uint32_t>(AMR_PREFIX_BITS_MIN) ||
+                hdr.amr_prefix_bits > static_cast<uint32_t>(AMR_PREFIX_BITS_MAX)) {
+                err = "corrupt v3 index prefix_bits out of range";
+                close();
+                return false;
+            }
+            if (hdr.n_keys > LITTORAL_MAX_MAIN_KEYS || hdr.n_amr_keys > LITTORAL_MAX_AMR_KEYS ||
+                hdr.n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES || hdr.n_amr_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
+                hdr.total_sketch_hashes > LITTORAL_MAX_SKETCH_HASHES ||
+                hdr.n_genomes > LITTORAL_MAX_ENTITIES || hdr.n_amr > LITTORAL_MAX_ENTITIES) {
+                err = "v3 index header counts exceed format addressing limits";
+                close();
+                return false;
+            }
+            if (hdr.total_file_bytes != sz64) {
+                err = "index file size mismatch";
+                close();
+                return false;
+            }
+            canonical_contigs = ((hdr.flags & HDR_FLAG_CANONICAL_CONTIGS) != 0U);
+            body_start = hdr_off + sizeof(IndexHeaderDiskV3);
+        } else {
+            err = "incompatible index format version";
             close();
             return false;
         }
-        if (hdr.format_version != FORMAT_VERSION || hdr.k_mer != K_MER || hdr.s_mer != S_MER || hdr.t_off != T_OFF) {
-            err = "incompatible index format/parameters";
-            close();
-            return false;
-        }
-        if (hdr.n_keys > LITTORAL_MAX_MAIN_KEYS || hdr.n_amr_keys > LITTORAL_MAX_AMR_KEYS ||
-            hdr.n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES || hdr.n_amr_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
-            hdr.total_sketch_hashes > LITTORAL_MAX_SKETCH_HASHES ||
-            hdr.n_genomes > LITTORAL_MAX_ENTITIES || hdr.n_amr > LITTORAL_MAX_ENTITIES) {
-            err = "index header counts exceed format addressing limits";
-            close();
-            return false;
-        }
-        if (hdr.total_file_bytes != static_cast<uint64_t>(size_)) {
-            err = "index file size mismatch";
+
+        if (body_start > body_end) {
+            err = "corrupt index body bounds";
             close();
             return false;
         }
         {
-            const size_t read_mlen = static_cast<size_t>(std::min<uint64_t>(meta_len, 1ULL << 20));
-            std::string mbuf(read_mlen, '\0');
-            if (read_mlen > 0 && !pread_exact(fd_, mbuf.data(), read_mlen, prefix_bytes)) {
-                err = "cannot read index metadata json";
-                close();
-                return false;
-            }
-            canonical_contigs = (mbuf.find("\"canonical_contigs\":true") != std::string::npos);
-        }
-        {
-            const uint64_t body_start = hdr_off + sizeof(IndexHeaderDisk);
-            const uint64_t body_end = static_cast<uint64_t>(size_) - sizeof(IDX_END_MAGIC);
-            if (body_start > body_end) {
-                err = "corrupt index body bounds";
-                close();
-                return false;
-            }
             uint64_t got_chk = 0;
             if (!fast_body_checksum_fd(fd_, body_start, body_end - body_start, got_chk) || got_chk != hdr.body_checksum) {
                 err = "index body checksum mismatch (corrupt index)";
@@ -274,38 +360,48 @@ public:
             }
         }
 
+        const bool is_v2 = (hdr.format_version == FORMAT_VERSION_V2);
+        const uint64_t genome_disk_sz = is_v2 ? sizeof(GenomeDiskV2) : sizeof(GenomeDiskV3);
+        const uint64_t prefix_elem_sz = is_v2 ? sizeof(uint32_t) : sizeof(uint64_t);
+        const uint64_t prefix_align = is_v2 ? 4ULL : 8ULL;
+        const uint64_t main_prefix_cnt = (1ULL << hdr.prefix_bits) + 1ULL;
+        const uint64_t amr_prefix_cnt = (1ULL << hdr.amr_prefix_bits) + 1ULL;
+
         auto check_range = [&](uint64_t off, uint64_t count, uint64_t elem_size, uint64_t align) -> bool {
-            if ((off % align) != 0) return false;
-            const uint64_t sz = static_cast<uint64_t>(size_);
-            if (off > sz) return false;
-            if (elem_size > 0 && count > (sz - off) / elem_size) return false;
+            if ((off % align) != 0ULL) return false;
+            if (off < body_start || off > body_end) return false;
+            if (elem_size > 0ULL && count > (body_end - off) / elem_size) return false;
             return true;
         };
-        if ((hdr.has_host && (hdr.host_n_blocks == 0 || (hdr.host_n_blocks & (hdr.host_n_blocks - 1ULL)) != 0ULL)) ||
-            !check_range(hdr.off_genomes, hdr.n_genomes, sizeof(GenomeDisk), 8) ||
+        if ((hdr.has_host && (hdr.host_n_blocks == 0ULL || (hdr.host_n_blocks & (hdr.host_n_blocks - 1ULL)) != 0ULL)) ||
+            !check_range(hdr.off_genomes, hdr.n_genomes, genome_disk_sz, 8) ||
             !check_range(hdr.off_species, hdr.n_species, sizeof(SpeciesDisk), 8) ||
             !check_range(hdr.off_taxa, hdr.n_taxa, sizeof(TaxonDisk), 8) ||
             !check_range(hdr.off_amr, hdr.n_amr, sizeof(AmrDisk), 8) ||
             !check_range(hdr.off_str_pool, hdr.str_pool_bytes, 1, 1) ||
             !check_range(hdr.off_sketch_hashes, hdr.total_sketch_hashes, sizeof(uint32_t), 4) ||
             !check_range(hdr.off_host_bloom, hdr.host_n_blocks, 64ULL, 64) ||
-            !check_range(hdr.off_prefix, PREFIX_SIZE + 1ULL, sizeof(uint32_t), 4) ||
+            !check_range(hdr.off_prefix, main_prefix_cnt, prefix_elem_sz, prefix_align) ||
             !check_range(hdr.off_key_suf, hdr.n_keys, sizeof(uint32_t), 4) ||
             !check_range(hdr.off_val, hdr.n_keys, sizeof(uint64_t), 8) ||
             !check_range(hdr.off_overflow, hdr.n_overflow, sizeof(uint64_t), 8) ||
+            (header_query_side_decoys(hdr) &&
+                !check_range(rev_mask_offset(hdr), rev_mask_words(hdr), sizeof(uint64_t), 8)) ||
             (hdr.has_amr && (
-                !check_range(hdr.off_amr_prefix, AMR_PREFIX_SIZE + 1ULL, sizeof(uint32_t), 4) ||
+                !check_range(hdr.off_amr_prefix, amr_prefix_cnt, prefix_elem_sz, prefix_align) ||
                 !check_range(hdr.off_amr_key_suf, hdr.n_amr_keys, sizeof(uint32_t), 4) ||
                 !check_range(hdr.off_amr_val, hdr.n_amr_keys, sizeof(uint64_t), 8) ||
-                !check_range(hdr.off_amr_overflow, hdr.n_amr_overflow, sizeof(uint64_t), 8)))) {
+                !check_range(hdr.off_amr_overflow, hdr.n_amr_overflow, sizeof(uint64_t), 8))) ||
+            ((hdr.flags & HDR_FLAG_HAS_CHUNK_INDEX) != 0U &&
+                !check_range(hdr.off_chunk_index, hdr.n_chunk_entries, sizeof(ChunkIndexEntryV3), 8))) {
             err = "corrupt index section offsets";
             close();
             return false;
         }
 
-        // Map metadata + sketch_hashes slice [0 .. meta_end) (~36-135 MiB).
+        // Map metadata + sketch_hashes slice [0 .. meta_end).
         uint64_t meta_end = 0;
-        meta_end = std::max(meta_end, hdr.off_genomes + static_cast<uint64_t>(hdr.n_genomes) * sizeof(GenomeDisk));
+        meta_end = std::max(meta_end, hdr.off_genomes + static_cast<uint64_t>(hdr.n_genomes) * genome_disk_sz);
         meta_end = std::max(meta_end, hdr.off_species + static_cast<uint64_t>(hdr.n_species) * sizeof(SpeciesDisk));
         meta_end = std::max(meta_end, hdr.off_taxa + static_cast<uint64_t>(hdr.n_taxa) * sizeof(TaxonDisk));
         meta_end = std::max(meta_end, hdr.off_amr + static_cast<uint64_t>(hdr.n_amr) * sizeof(AmrDisk));
@@ -314,12 +410,31 @@ public:
         if (meta_end > 0) {
             if (!meta_slice_.map(fd_, 0ULL, meta_end, MADV_RANDOM, err)) { close(); return false; }
             const unsigned char* mb = meta_slice_.data();
-            genomes = reinterpret_cast<const GenomeDisk*>(mb + hdr.off_genomes);
+            if (is_v2) {
+                const GenomeDiskV2* g2 = reinterpret_cast<const GenomeDiskV2*>(mb + hdr.off_genomes);
+                compat_genomes_.resize(hdr.n_genomes);
+                for (uint32_t g = 0; g < hdr.n_genomes; ++g) compat_genomes_[g] = genome_v2_to_v3(g2[g]);
+                genomes = compat_genomes_.data();
+            } else {
+                genomes = reinterpret_cast<const GenomeDiskV3*>(mb + hdr.off_genomes);
+            }
             species = reinterpret_cast<const SpeciesDisk*>(mb + hdr.off_species);
             taxa = reinterpret_cast<const TaxonDisk*>(mb + hdr.off_taxa);
             amr = reinterpret_cast<const AmrDisk*>(mb + hdr.off_amr);
             str_pool = reinterpret_cast<const char*>(mb + hdr.off_str_pool);
             sketch_hashes = reinterpret_cast<const uint32_t*>(mb + hdr.off_sketch_hashes);
+            genome_pos_shifts_.resize(hdr.n_genomes);
+            for (uint32_t g = 0; g < hdr.n_genomes; ++g) {
+                const uint8_t ps = genomes[g].pos_shift;
+                if (ps < POS_SHIFT_MIN || ps > POS_SHIFT_MAX ||
+                    genomes[g].sketch_offset > hdr.total_sketch_hashes ||
+                    static_cast<uint64_t>(genomes[g].sketch_size) > hdr.total_sketch_hashes - genomes[g].sketch_offset) {
+                    err = "corrupt genome metadata (pos_shift or sketch bounds)";
+                    close();
+                    return false;
+                }
+                genome_pos_shifts_[g] = ps;
+            }
         }
 
         // Map host Bloom slice (512 MiB, unmapped right after Pass 1).
@@ -333,25 +448,37 @@ public:
             host_bloom.valid = true;
         }
 
-        // Map main_tbl prefix table (16 MiB) and verify prefix[0] == 0, monotonicity, prefix[2^22] == n_keys.
-        if (!prefix_slice_.map(fd_, hdr.off_prefix, (PREFIX_SIZE + 1ULL) * sizeof(uint32_t), MADV_RANDOM, err)) {
+        // Map main_tbl prefix table and verify prefix[0] == 0, monotonicity, prefix[2^b] == n_keys.
+        if (!prefix_slice_.map(fd_, hdr.off_prefix, main_prefix_cnt * prefix_elem_sz, MADV_RANDOM, err)) {
             close();
             return false;
         }
-        main_tbl.prefix = reinterpret_cast<const uint32_t*>(prefix_slice_.data());
-        if (!validate_prefix_array(main_tbl.prefix, PREFIX_SIZE, hdr.n_keys)) {
-            err = "corrupt index prefix directory (prefix[0] != 0, non-monotone, or prefix[2^22] != n_keys)";
-            close();
-            return false;
+        main_tbl = RadixTableView{};
+        main_tbl.format_version = hdr.format_version;
+        main_tbl.prefix_bits = hdr.prefix_bits;
+        main_tbl.key_shift = 64 - static_cast<int>(hdr.prefix_bits + 32U);
+        if (is_v2) {
+            main_tbl.prefix32 = reinterpret_cast<const uint32_t*>(prefix_slice_.data());
+            if (!validate_prefix_array(main_tbl.prefix32, 1ULL << hdr.prefix_bits, hdr.n_keys)) {
+                err = "corrupt index prefix directory (prefix[0] != 0, non-monotone, or prefix[2^b] != n_keys)";
+                close();
+                return false;
+            }
+        } else {
+            main_tbl.prefix64 = reinterpret_cast<const uint64_t*>(prefix_slice_.data());
+            if (!validate_prefix_array(main_tbl.prefix64, 1ULL << hdr.prefix_bits, hdr.n_keys)) {
+                err = "corrupt index prefix directory (prefix[0] != 0, non-monotone, or prefix[2^b] != n_keys)";
+                close();
+                return false;
+            }
         }
-        main_tbl.key_shift = KEY54_SHIFT;
         main_tbl.valid = (hdr.n_keys > 0);
 
         // Map AMR radix table (~19 MiB, unmapped right after Pass 1).
         if (hdr.has_amr && hdr.n_amr_keys > 0) {
             const uint64_t amr_lo = std::min<uint64_t>({hdr.off_amr_prefix, hdr.off_amr_key_suf, hdr.off_amr_val,
                                               hdr.n_amr_overflow > 0 ? hdr.off_amr_overflow : hdr.off_amr_val});
-            uint64_t amr_hi = std::max<uint64_t>({hdr.off_amr_prefix + (AMR_PREFIX_SIZE + 1ULL) * sizeof(uint32_t),
+            uint64_t amr_hi = std::max<uint64_t>({hdr.off_amr_prefix + amr_prefix_cnt * prefix_elem_sz,
                                         hdr.off_amr_key_suf + hdr.n_amr_keys * sizeof(uint32_t),
                                         hdr.off_amr_val + hdr.n_amr_keys * sizeof(uint64_t)});
             if (hdr.n_amr_overflow > 0) {
@@ -359,18 +486,30 @@ public:
             }
             if (!amr_slice_.map(fd_, amr_lo, amr_hi - amr_lo, MADV_RANDOM, err)) { close(); return false; }
             const unsigned char* ab = amr_slice_.data();
-            amr_tbl.prefix = reinterpret_cast<const uint32_t*>(ab + (hdr.off_amr_prefix - amr_lo));
-            if (!validate_prefix_array(amr_tbl.prefix, AMR_PREFIX_SIZE, hdr.n_amr_keys)) {
-                err = "corrupt AMR prefix directory";
-                close();
-                return false;
+            amr_tbl = RadixTableView{};
+            amr_tbl.format_version = hdr.format_version;
+            amr_tbl.prefix_bits = hdr.amr_prefix_bits;
+            amr_tbl.key_shift = 64 - static_cast<int>(hdr.amr_prefix_bits + 32U);
+            if (is_v2) {
+                amr_tbl.prefix32 = reinterpret_cast<const uint32_t*>(ab + (hdr.off_amr_prefix - amr_lo));
+                if (!validate_prefix_array(amr_tbl.prefix32, 1ULL << hdr.amr_prefix_bits, hdr.n_amr_keys)) {
+                    err = "corrupt AMR prefix directory";
+                    close();
+                    return false;
+                }
+            } else {
+                amr_tbl.prefix64 = reinterpret_cast<const uint64_t*>(ab + (hdr.off_amr_prefix - amr_lo));
+                if (!validate_prefix_array(amr_tbl.prefix64, 1ULL << hdr.amr_prefix_bits, hdr.n_amr_keys)) {
+                    err = "corrupt AMR prefix directory";
+                    close();
+                    return false;
+                }
             }
             amr_tbl.key_suf = reinterpret_cast<const uint32_t*>(ab + (hdr.off_amr_key_suf - amr_lo));
             amr_tbl.val = reinterpret_cast<const uint64_t*>(ab + (hdr.off_amr_val - amr_lo));
             amr_tbl.overflow = (hdr.n_amr_overflow > 0)
                 ? reinterpret_cast<const uint64_t*>(ab + (hdr.off_amr_overflow - amr_lo))
                 : nullptr;
-            amr_tbl.key_shift = AMR_KEY50_SHIFT;
             amr_tbl.valid = true;
         }
 
@@ -395,9 +534,19 @@ public:
                 return false;
             }
         }
+        if (header_query_side_decoys(hdr) && rev_mask_bytes(hdr) > 0ULL) {
+            if (!main_rm_slice_.map(fd_, rev_mask_offset(hdr), rev_mask_bytes(hdr), MADV_RANDOM, err)) {
+                main_ks_slice_.unmap();
+                main_vl_slice_.unmap();
+                main_ov_slice_.unmap();
+                return false;
+            }
+        }
         main_tbl.key_suf = reinterpret_cast<const uint32_t*>(main_ks_slice_.data());
         main_tbl.val = reinterpret_cast<const uint64_t*>(main_vl_slice_.data());
         main_tbl.overflow = (hdr.n_overflow > 0) ? reinterpret_cast<const uint64_t*>(main_ov_slice_.data()) : nullptr;
+        main_tbl.rev_mask = (header_query_side_decoys(hdr) && rev_mask_bytes(hdr) > 0ULL)
+            ? reinterpret_cast<const uint64_t*>(main_rm_slice_.data()) : nullptr;
         return true;
     }
 
@@ -411,7 +560,8 @@ public:
 
     uint64_t main_table_bytes() const noexcept {
         return hdr.n_keys * (sizeof(uint32_t) + sizeof(uint64_t))
-             + hdr.n_overflow * sizeof(uint64_t);
+             + hdr.n_overflow * sizeof(uint64_t)
+             + rev_mask_bytes(hdr);
     }
 
     void release_host_and_amr() noexcept {
@@ -429,6 +579,7 @@ public:
         main_ks_slice_.unmap();
         main_vl_slice_.unmap();
         main_ov_slice_.unmap();
+        main_rm_slice_.unmap();
     }
 
     void invalidate_main_table() noexcept {
@@ -440,6 +591,8 @@ public:
         invalidate_main_table();
         meta_slice_.unmap();
         std::vector<uint8_t>().swap(stream_meta_buf_);
+        std::vector<GenomeDiskV3>().swap(compat_genomes_);
+        std::vector<uint8_t>().swap(genome_pos_shifts_);
         if (fd_ >= 0) {
             ::close(fd_);
             fd_ = -1;
@@ -472,10 +625,12 @@ public:
     RadixTableView main_tbl{};
     RadixTableView amr_tbl{};
 
-    // Owned buffers used by read-once streaming mode (zero mmap).
+    // Owned buffers used by read-once streaming mode (zero mmap) and v2 compat upconversion.
     std::vector<uint8_t> stream_meta_buf_;
     std::vector<uint8_t> stream_host_buf_;
     std::vector<uint8_t> stream_amr_buf_;
+    std::vector<GenomeDiskV3> compat_genomes_;
+    std::vector<uint8_t> genome_pos_shifts_;
 
 private:
     int fd_ = -1;
@@ -487,6 +642,7 @@ private:
     MmapSlice main_ks_slice_;
     MmapSlice main_vl_slice_;
     MmapSlice main_ov_slice_;
+    MmapSlice main_rm_slice_;
 };
 
 namespace detail {
@@ -821,8 +977,8 @@ inline int build_index(const BuildConfig& cfg) {
         }
     }
 
-    if (rows.size() >= (1ULL << 20)) {
-        std::cerr << "error: manifest exceeds 20-bit genome limit (1,048,575)\n";
+    if (static_cast<uint64_t>(rows.size()) > LITTORAL_MAX_ENTITIES) {
+        std::cerr << "error: manifest exceeds format genome limit (" << LITTORAL_MAX_ENTITIES << ")\n";
         return lit::EXIT_INPUT_ERR;
     }
     const uint32_t n_genomes = static_cast<uint32_t>(rows.size());
@@ -1093,37 +1249,52 @@ inline int build_index(const BuildConfig& cfg) {
     // 4. Temp file paths & cleanup guard.
     std::string pid_s = std::to_string(static_cast<long long>(getpid()));
     std::string tmp_prefix = cfg.out_path + ".tmp." + pid_s;
+    const bool qside_decoy = cfg.query_side_decoys;
+    uint64_t max_target_sth = 0ULL;
+    for (uint32_t g = 0; g < n_genomes; ++g) max_target_sth = std::max(max_target_sth, genomes[g].sample_thresh);
+
     std::vector<std::string> shard_paths(N_BUILD_SHARDS);
+    std::vector<std::string> rev_shard_paths(N_BUILD_SHARDS);
     std::vector<uint64_t> sp_collapsed_keys(species.size(), 0ULL);
     for (int s = 0; s < N_BUILD_SHARDS; ++s) {
         char buf[16];
         std::snprintf(buf, sizeof(buf), ".s%02d", s);
         shard_paths[static_cast<size_t>(s)] = tmp_prefix + buf;
+        std::snprintf(buf, sizeof(buf), ".r%02d", s);
+        rev_shard_paths[static_cast<size_t>(s)] = tmp_prefix + buf;
     }
     std::string ks_path = tmp_prefix + ".ks";
     std::string vl_path = tmp_prefix + ".vl";
     std::string ov_path = tmp_prefix + ".ov";
+    std::string rm_path = tmp_prefix + ".rm";
     std::string out_tmp = tmp_prefix + ".idx";
 
     auto cleanup_tmps = [&]() {
         for (const auto& sp : shard_paths) ::unlink(sp.c_str());
+        for (const auto& rp : rev_shard_paths) ::unlink(rp.c_str());
         ::unlink(ks_path.c_str());
         ::unlink(vl_path.c_str());
         ::unlink(ov_path.c_str());
+        ::unlink(rm_path.c_str());
         ::unlink(out_tmp.c_str());
     };
 
     std::vector<FILE*> shard_fps(N_BUILD_SHARDS, nullptr);
+    std::vector<FILE*> rev_shard_fps(N_BUILD_SHARDS, nullptr);
     std::vector<std::vector<char>> shard_iobufs(N_BUILD_SHARDS);
+    std::vector<std::vector<char>> rev_iobufs(N_BUILD_SHARDS);
     for (int s = 0; s < N_BUILD_SHARDS; ++s) {
-        if (lit::is_symlink_path(shard_paths[static_cast<size_t>(s)])) {
+        if (lit::is_symlink_path(shard_paths[static_cast<size_t>(s)]) ||
+            (qside_decoy && lit::is_symlink_path(rev_shard_paths[static_cast<size_t>(s)]))) {
             for (FILE* f : shard_fps) if (f) std::fclose(f);
+            for (FILE* f : rev_shard_fps) if (f) std::fclose(f);
             cleanup_tmps();
             return lit::EXIT_SAFETY_ERR;
         }
         FILE* f = std::fopen(shard_paths[static_cast<size_t>(s)].c_str(), "wb");
         if (!f) {
             for (FILE* fp : shard_fps) if (fp) std::fclose(fp);
+            for (FILE* fp : rev_shard_fps) if (fp) std::fclose(fp);
             cleanup_tmps();
             std::cerr << "error: cannot create shard temp file\n";
             return lit::EXIT_INPUT_ERR;
@@ -1131,8 +1302,22 @@ inline int build_index(const BuildConfig& cfg) {
         shard_iobufs[static_cast<size_t>(s)].resize(1 << 19);
         std::setvbuf(f, shard_iobufs[static_cast<size_t>(s)].data(), _IOFBF, shard_iobufs[static_cast<size_t>(s)].size());
         shard_fps[static_cast<size_t>(s)] = f;
+        if (qside_decoy) {
+            FILE* rf = std::fopen(rev_shard_paths[static_cast<size_t>(s)].c_str(), "wb");
+            if (!rf) {
+                for (FILE* fp : shard_fps) if (fp) std::fclose(fp);
+                for (FILE* fp : rev_shard_fps) if (fp) std::fclose(fp);
+                cleanup_tmps();
+                std::cerr << "error: cannot create reverse-collision shard temp file\n";
+                return lit::EXIT_INPUT_ERR;
+            }
+            rev_iobufs[static_cast<size_t>(s)].resize(1 << 18);
+            std::setvbuf(rf, rev_iobufs[static_cast<size_t>(s)].data(), _IOFBF, rev_iobufs[static_cast<size_t>(s)].size());
+            rev_shard_fps[static_cast<size_t>(s)] = rf;
+        }
     }
     std::array<std::mutex, N_BUILD_SHARDS> shard_mtx;
+    std::array<std::mutex, N_BUILD_SHARDS> rev_mtx;
 
     // 5. Stream targets + 1:1 reversed-non-complemented decoys into 64 shards in parallel.
     std::vector<std::array<uint64_t, BIN_WORDS>> idx_bins(n_genomes);
@@ -1148,13 +1333,25 @@ inline int build_index(const BuildConfig& cfg) {
     #endif
     {
         std::array<std::vector<ShardRec>, N_BUILD_SHARDS> loc;
-        for (int s = 0; s < N_BUILD_SHARDS; ++s) loc[static_cast<size_t>(s)].reserve(4096);
+        std::array<std::vector<uint64_t>, N_BUILD_SHARDS> loc_rev;
+        for (int s = 0; s < N_BUILD_SHARDS; ++s) {
+            loc[static_cast<size_t>(s)].reserve(4096);
+            if (qside_decoy) loc_rev[static_cast<size_t>(s)].reserve(4096);
+        }
 
         auto flush_shard = [&](int s) -> bool {
             auto& v = loc[static_cast<size_t>(s)];
             if (v.empty()) return true;
             std::lock_guard<std::mutex> lk(shard_mtx[static_cast<size_t>(s)]);
             bool ok = detail::write_all(shard_fps[static_cast<size_t>(s)], v.data(), v.size() * sizeof(ShardRec));
+            v.clear();
+            return ok;
+        };
+        auto flush_rev_shard = [&](int s) -> bool {
+            auto& v = loc_rev[static_cast<size_t>(s)];
+            if (v.empty()) return true;
+            std::lock_guard<std::mutex> lk(rev_mtx[static_cast<size_t>(s)]);
+            bool ok = detail::write_all(rev_shard_fps[static_cast<size_t>(s)], v.data(), v.size() * sizeof(uint64_t));
             v.clear();
             return ok;
         };
@@ -1201,16 +1398,38 @@ inline int build_index(const BuildConfig& cfg) {
                 if (a.hash != b.hash) return a.hash < b.hash;
                 return a.seq < b.seq;
             });
+            uint64_t total_virt_bp = 0ULL;
+            {
+                uint64_t vc = 0ULL;
+                for (const auto& rec : contigs) {
+                    const uint64_t cl = static_cast<uint64_t>(rec.seq.size());
+                    if (cl >= static_cast<uint64_t>(K_MER)) {
+                        total_virt_bp = std::max(total_virt_bp, vc + cl);
+                    }
+                    vc += cl + CONTIG_GAP_BP;
+                }
+            }
+            if (total_virt_bp > LITTORAL_MAX_GENOME_VIRT_BP) {
+                std::lock_guard<std::mutex> lk(gerr_mtx);
+                gen_err_msg = "genome virtual length (including 32 kb contig gaps) exceeds format pos_q limit";
+                __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
+                continue;
+            }
+            uint8_t pshift = POS_SHIFT_MIN;
+            while (pshift < POS_SHIFT_MAX && total_virt_bp > ((POSQ_MASK_V3 + 1ULL) << pshift)) {
+                ++pshift;
+            }
+            if (total_virt_bp > ((POSQ_MASK_V3 + 1ULL) << pshift)) {
+                std::lock_guard<std::mutex> lk(gerr_mtx);
+                gen_err_msg = "genome virtual length (including 32 kb contig gaps) exceeds 137.4 Gb pos_q limit";
+                __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
+                continue;
+            }
+            genomes[g].pos_shift = pshift;
             for (const auto& rec : contigs) {
                 if (__atomic_load_n(&gen_err, __ATOMIC_RELAXED)) break;
                 const size_t clen = rec.seq.size();
                 if (clen >= static_cast<size_t>(K_MER)) {
-                    if (virt_off + static_cast<uint64_t>(clen) > ((POSQ_MASK + 1ULL) << POS_SHIFT)) {
-                        std::lock_guard<std::mutex> lk(gerr_mtx);
-                        gen_err_msg = "genome virtual length (including 32 kb contig gaps) exceeds 2.147 Gb pos_q limit";
-                        __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
-                        break;
-                    }
                     // Target syncmers.
                     extract_open_syncmers(rec.seq.data(), clen,
                         [&](uint32_t pos, bool is_rev, uint64_t h) {
@@ -1219,29 +1438,48 @@ inline int build_index(const BuildConfig& cfg) {
                             uint64_t rpos = real_off + pos;
                             uint32_t bid = static_cast<uint32_t>(std::min<uint64_t>(nb - 1, (rpos * nb) / bp_denom));
                             bmask[bid >> 6] |= (1ULL << (bid & 63));
-                            uint32_t pq = static_cast<uint32_t>((virt_off + pos) >> POS_SHIFT);
-                            uint64_t post = pack_posting(g, false, is_rev, pq, bid);
+                            uint32_t pq = static_cast<uint32_t>((virt_off + pos) >> pshift);
+                            uint64_t post = pack_posting_v3(g, false, is_rev, pq, bid);
                             int sh = static_cast<int>(h >> 58);
                             loc[static_cast<size_t>(sh)].push_back({h, post});
                         });
-                    // 1:1 matched reversed-non-complemented decoy syncmers.
-                    extract_open_syncmers_reversed(rec.seq.data(), clen,
-                        [&](uint32_t pos, bool is_rev, uint64_t h) {
-                            if (h > sth) return;
-                            if (bview.valid && bview.contains(h)) return;
-                            uint64_t rpos = real_off + pos;
-                            uint32_t bid = static_cast<uint32_t>(std::min<uint64_t>(nb - 1, (rpos * nb) / bp_denom));
-                            uint32_t pq = static_cast<uint32_t>((virt_off + pos) >> POS_SHIFT);
-                            uint64_t post = pack_posting(g, true, is_rev, pq, bid);
-                            int sh = static_cast<int>(h >> 58);
-                            loc[static_cast<size_t>(sh)].push_back({h, post});
-                        });
+                    if (qside_decoy) {
+                        // Record exact reversed open-syncmer hashes across all target contigs (testing all reference
+                        // 23-mers: rev(u) occurs in any target contig iff u is an open syncmer of rev(contig)).
+                        extract_open_syncmers_reversed(rec.seq.data(), clen,
+                            [&](uint32_t, bool, uint64_t h) {
+                                if (h > max_target_sth) return;
+                                if (bview.valid && bview.contains(h)) return;
+                                int sh = static_cast<int>(h >> 58);
+                                loc_rev[static_cast<size_t>(sh)].push_back(h);
+                            });
+                    } else {
+                        // 1:1 matched reversed-non-complemented decoy syncmers.
+                        extract_open_syncmers_reversed(rec.seq.data(), clen,
+                            [&](uint32_t pos, bool is_rev, uint64_t h) {
+                                if (h > sth) return;
+                                if (bview.valid && bview.contains(h)) return;
+                                uint64_t rpos = real_off + pos;
+                                uint32_t bid = static_cast<uint32_t>(std::min<uint64_t>(nb - 1, (rpos * nb) / bp_denom));
+                                uint32_t pq = static_cast<uint32_t>((virt_off + pos) >> pshift);
+                                uint64_t post = pack_posting_v3(g, true, is_rev, pq, bid);
+                                int sh = static_cast<int>(h >> 58);
+                                loc[static_cast<size_t>(sh)].push_back({h, post});
+                            });
+                    }
                     // Periodically flush large local buffers to keep RSS tiny.
                     for (int s = 0; s < N_BUILD_SHARDS; ++s) {
                         if (loc[static_cast<size_t>(s)].size() >= 65536) {
                             if (!flush_shard(s)) {
                                 std::lock_guard<std::mutex> lk(gerr_mtx);
                                 gen_err_msg = "write error flushing shard";
+                                __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
+                            }
+                        }
+                        if (qside_decoy && loc_rev[static_cast<size_t>(s)].size() >= 65536) {
+                            if (!flush_rev_shard(s)) {
+                                std::lock_guard<std::mutex> lk(gerr_mtx);
+                                gen_err_msg = "write error flushing reverse-collision shard";
                                 __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
                             }
                         }
@@ -1263,6 +1501,11 @@ inline int build_index(const BuildConfig& cfg) {
                 gen_err_msg = "write error flushing shard";
                 __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
             }
+            if (qside_decoy && !flush_rev_shard(s)) {
+                std::lock_guard<std::mutex> lk(gerr_mtx);
+                gen_err_msg = "write error flushing reverse-collision shard";
+                __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
+            }
         }
     }
 
@@ -1272,8 +1515,15 @@ inline int build_index(const BuildConfig& cfg) {
             close_ok = false;
         }
         shard_fps[static_cast<size_t>(s)] = nullptr;
+        if (qside_decoy) {
+            if (std::fflush(rev_shard_fps[static_cast<size_t>(s)]) != 0 || std::fclose(rev_shard_fps[static_cast<size_t>(s)]) != 0) {
+                close_ok = false;
+            }
+            rev_shard_fps[static_cast<size_t>(s)] = nullptr;
+        }
     }
     shard_iobufs.clear();
+    rev_iobufs.clear();
     if (gen_err || !close_ok) {
         cleanup_tmps();
         std::cerr << "error building shards: " << (gen_err ? gen_err_msg : "I/O flush failed") << "\n";
@@ -1290,7 +1540,7 @@ inline int build_index(const BuildConfig& cfg) {
 
     // 6. Build AMR index (in-memory, tiny ~11 Mb).
     std::vector<AmrDisk> amr_genes;
-    std::vector<uint32_t> amr_prefix;
+    std::vector<uint64_t> amr_prefix;
     std::vector<uint32_t> amr_key_suf;
     std::vector<uint64_t> amr_val;
     std::vector<uint64_t> amr_overflow;
@@ -1377,7 +1627,18 @@ inline int build_index(const BuildConfig& cfg) {
         }
         std::vector<RawAmr>().swap(raw_amr);
 
-        std::sort(amr_recs.begin(), amr_recs.end());
+        std::sort(amr_recs.begin(), amr_recs.end(), [](const std::pair<uint64_t, uint64_t>& a, const std::pair<uint64_t, uint64_t>& b) noexcept {
+            if (a.first != b.first) return a.first < b.first;
+            const uint32_t ba = post_bin(a.second), bb = post_bin(b.second);
+            if (ba != bb) return ba < bb;
+            const uint32_t ea = post_entity(a.second), eb = post_entity(b.second);
+            if (ea != eb) return ea < eb;
+            const bool da = post_is_decoy(a.second), db = post_is_decoy(b.second);
+            if (da != db) return da < db;
+            const bool ra = post_is_rev(a.second), rb = post_is_rev(b.second);
+            if (ra != rb) return ra < rb;
+            return post_pos_q(a.second) < post_pos_q(b.second);
+        });
         amr_prefix.assign(AMR_PREFIX_SIZE + 1, 0);
         std::vector<uint64_t> tposts, dposts, kept;
         size_t i = 0, nr = amr_recs.size();
@@ -1409,7 +1670,7 @@ inline int build_index(const BuildConfig& cfg) {
                 uint32_t suf = static_cast<uint32_t>(k50 & 0xFFFFFFFFULL);
                 if (static_cast<uint64_t>(amr_key_suf.size()) >= LITTORAL_MAX_AMR_KEYS) {
                     cleanup_tmps();
-                    std::cerr << "error: AMR key count exceeds 32-bit bucket directory limit (" << LITTORAL_MAX_AMR_KEYS << ")\n";
+                    std::cerr << "error: AMR key count exceeds format bucket directory limit (" << LITTORAL_MAX_AMR_KEYS << ")\n";
                     return lit::EXIT_INPUT_ERR;
                 }
                 if (kept.size() > 1 && (static_cast<uint64_t>(kept.size()) > LITTORAL_MAX_OVERFLOW_COUNT ||
@@ -1434,35 +1695,75 @@ inline int build_index(const BuildConfig& cfg) {
         for (uint32_t p = 1; p <= AMR_PREFIX_SIZE; ++p) amr_prefix[p] += amr_prefix[p - 1];
     }
 
-    // 7. Merge each shard sequentially into temp .ks / .vl / .ov streams.
+    // 7. Merge each shard sequentially into temp .ks / .vl / .ov (and optional .rm) streams.
     FILE* f_ks = std::fopen(ks_path.c_str(), "wb");
     FILE* f_vl = std::fopen(vl_path.c_str(), "wb");
     FILE* f_ov = std::fopen(ov_path.c_str(), "wb");
-    if (!f_ks || !f_vl || !f_ov) {
+    FILE* f_rm = qside_decoy ? std::fopen(rm_path.c_str(), "wb") : nullptr;
+    if (!f_ks || !f_vl || !f_ov || (qside_decoy && !f_rm)) {
         if (f_ks) std::fclose(f_ks);
         if (f_vl) std::fclose(f_vl);
         if (f_ov) std::fclose(f_ov);
+        if (f_rm) std::fclose(f_rm);
         cleanup_tmps();
         std::cerr << "error: cannot create merged output streams\n";
         return lit::EXIT_INPUT_ERR;
     }
-    std::vector<char> b_ks(1 << 22), b_vl(1 << 22), b_ov(1 << 22);
+    std::vector<char> b_ks(1 << 22), b_vl(1 << 22), b_ov(1 << 22), b_rm(qside_decoy ? (1 << 20) : 0);
     std::setvbuf(f_ks, b_ks.data(), _IOFBF, b_ks.size());
     std::setvbuf(f_vl, b_vl.data(), _IOFBF, b_vl.size());
     std::setvbuf(f_ov, b_ov.data(), _IOFBF, b_ov.size());
+    if (qside_decoy) std::setvbuf(f_rm, b_rm.data(), _IOFBF, b_rm.size());
 
-    std::vector<uint32_t> prefix(PREFIX_SIZE + 1, 0);
+    // Choose adaptive prefix_bits = clamp(ceil(log2(max(1, est_keys) / 128)), 20, 26)
+    // deterministically from total shard record count (and exact distinct 64-bit hashes in shard 0
+    // when large) — 100% invariant under manifest/contig shuffle, reverse complement, and thread count.
+    uint64_t total_shard_recs = 0ULL;
+    for (int s = 0; s < N_BUILD_SHARDS; ++s) {
+        struct stat st {};
+        if (stat(shard_paths[static_cast<size_t>(s)].c_str(), &st) != 0) {
+            std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+            cleanup_tmps();
+            return lit::EXIT_INPUT_ERR;
+        }
+        total_shard_recs += static_cast<uint64_t>(st.st_size) / sizeof(ShardRec);
+    }
+    uint64_t est_keys = total_shard_recs;
+    if (total_shard_recs >= (1ULL << 27)) {
+        struct stat st0 {};
+        if (stat(shard_paths[0].c_str(), &st0) == 0 && st0.st_size > 0) {
+            const size_t nr0 = static_cast<size_t>(st0.st_size) / sizeof(ShardRec);
+            std::vector<ShardRec> tmp0(nr0);
+            FILE* f0 = std::fopen(shard_paths[0].c_str(), "rb");
+            if (f0 && std::fread(tmp0.data(), sizeof(ShardRec), nr0, f0) == nr0) {
+                std::vector<uint64_t> h0(nr0);
+                for (size_t u = 0; u < nr0; ++u) h0[u] = tmp0[u].h;
+                std::sort(h0.begin(), h0.end());
+                const uint64_t uniq0 = static_cast<uint64_t>(std::unique(h0.begin(), h0.end()) - h0.begin());
+                est_keys = uniq0 * static_cast<uint64_t>(N_BUILD_SHARDS);
+            }
+            if (f0) std::fclose(f0);
+        }
+    }
+    const uint32_t prefix_bits = adaptive_prefix_bits(est_keys);
+    const uint64_t prefix_size = 1ULL << prefix_bits;
+    const int main_key_shift = 64 - static_cast<int>(prefix_bits + 32U);
+
+    std::vector<uint64_t> prefix(static_cast<size_t>(prefix_size + 1ULL), 0ULL);
     std::vector<std::vector<uint32_t>> g_sketches(n_genomes);
     uint64_t n_keys = 0;
     uint64_t n_overflow = 0;
+    uint64_t rm_cur_word = 0ULL;
+    uint64_t rm_words_written = 0ULL;
     std::vector<ShardRec> sbuf;
+    std::vector<uint64_t> rbuf;
     std::vector<uint64_t> tposts, dposts, kept;
 
     for (int s = 0; s < N_BUILD_SHARDS; ++s) {
         const std::string& sp = shard_paths[static_cast<size_t>(s)];
         struct stat st {};
         if (stat(sp.c_str(), &st) != 0) {
-            std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+            std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); if (f_rm) std::fclose(f_rm);
             cleanup_tmps();
             return lit::EXIT_INPUT_ERR;
         }
@@ -1472,7 +1773,7 @@ inline int build_index(const BuildConfig& cfg) {
             FILE* fs = std::fopen(sp.c_str(), "rb");
             if (!fs || std::fread(sbuf.data(), sizeof(ShardRec), nrec, fs) != nrec) {
                 if (fs) std::fclose(fs);
-                std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+                std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); if (f_rm) std::fclose(f_rm);
                 cleanup_tmps();
                 return lit::EXIT_INPUT_ERR;
             }
@@ -1480,23 +1781,54 @@ inline int build_index(const BuildConfig& cfg) {
         }
         ::unlink(sp.c_str());
 
-        std::sort(sbuf.begin(), sbuf.end(), [](const ShardRec& a, const ShardRec& b) {
-            uint64_t ka = a.h >> KEY54_SHIFT;
-            uint64_t kb = b.h >> KEY54_SHIFT;
+        rbuf.clear();
+        if (qside_decoy) {
+            const std::string& rp = rev_shard_paths[static_cast<size_t>(s)];
+            struct stat rst {};
+            if (stat(rp.c_str(), &rst) != 0) {
+                std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); std::fclose(f_rm);
+                cleanup_tmps();
+                return lit::EXIT_INPUT_ERR;
+            }
+            size_t nr = static_cast<size_t>(rst.st_size) / sizeof(uint64_t);
+            rbuf.resize(nr);
+            if (nr > 0) {
+                FILE* rf = std::fopen(rp.c_str(), "rb");
+                if (!rf || std::fread(rbuf.data(), sizeof(uint64_t), nr, rf) != nr) {
+                    if (rf) std::fclose(rf);
+                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); std::fclose(f_rm);
+                    cleanup_tmps();
+                    return lit::EXIT_INPUT_ERR;
+                }
+                std::fclose(rf);
+                for (size_t u = 0; u < nr; ++u) rbuf[u] >>= main_key_shift;
+                std::sort(rbuf.begin(), rbuf.end());
+                rbuf.erase(std::unique(rbuf.begin(), rbuf.end()), rbuf.end());
+            }
+            ::unlink(rp.c_str());
+        }
+
+        std::sort(sbuf.begin(), sbuf.end(), [main_key_shift](const ShardRec& a, const ShardRec& b) {
+            uint64_t ka = a.h >> main_key_shift;
+            uint64_t kb = b.h >> main_key_shift;
             if (ka != kb) return ka < kb;
             // Sort by (is_decoy, entity_id, pos_q, is_rev) for deterministic per-genome cap.
             bool da = post_is_decoy(a.posting), db = post_is_decoy(b.posting);
             if (da != db) return da < db;
             uint32_t ea = post_entity(a.posting), eb = post_entity(b.posting);
             if (ea != eb) return ea < eb;
-            return a.posting < b.posting;
+            uint32_t ba = post_bin(a.posting), bb = post_bin(b.posting);
+            if (ba != bb) return ba < bb;
+            bool ra = post_is_rev(a.posting), rb = post_is_rev(b.posting);
+            if (ra != rb) return ra < rb;
+            return post_pos_q(a.posting) < post_pos_q(b.posting);
         });
 
-        size_t i = 0;
+        size_t i = 0, ri = 0;
         while (i < nrec) {
-            uint64_t k54 = sbuf[i].h >> KEY54_SHIFT;
+            uint64_t k_cur = sbuf[i].h >> main_key_shift;
             size_t j = i + 1;
-            while (j < nrec && (sbuf[j].h >> KEY54_SHIFT) == k54) ++j;
+            while (j < nrec && (sbuf[j].h >> main_key_shift) == k_cur) ++j;
             tposts.clear(); dposts.clear(); kept.clear();
             uint64_t prev_p = UINT64_MAX;
             for (size_t u = i; u < j; ++u) {
@@ -1551,22 +1883,22 @@ inline int build_index(const BuildConfig& cfg) {
             }
             if (!kept.empty()) {
                 if (n_keys >= LITTORAL_MAX_MAIN_KEYS) {
-                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); if (f_rm) std::fclose(f_rm);
                     cleanup_tmps();
-                    std::cerr << "error: index key count exceeds FORMAT_VERSION 2 32-bit bucket directory limit ("
-                              << LITTORAL_MAX_MAIN_KEYS << " unique target+decoy keys); reduce reference set size or wait for 64-bit directory format\n";
+                    std::cerr << "error: index key count exceeds format bucket directory limit ("
+                              << LITTORAL_MAX_MAIN_KEYS << " unique keys)\n";
                     return lit::EXIT_INPUT_ERR;
                 }
                 if (kept.size() > 1 && (static_cast<uint64_t>(kept.size()) > LITTORAL_MAX_OVERFLOW_COUNT ||
                     n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
                     LITTORAL_MAX_OVERFLOW_ENTRIES - n_overflow < static_cast<uint64_t>(kept.size()))) {
-                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); if (f_rm) std::fclose(f_rm);
                     cleanup_tmps();
                     std::cerr << "error: index overflow postings exceed format limit (" << LITTORAL_MAX_OVERFLOW_ENTRIES << ")\n";
                     return lit::EXIT_INPUT_ERR;
                 }
-                uint32_t pre = static_cast<uint32_t>(k54 >> 32);
-                uint32_t suf = static_cast<uint32_t>(k54 & 0xFFFFFFFFULL);
+                uint32_t pre = static_cast<uint32_t>(k_cur >> 32);
+                uint32_t suf = static_cast<uint32_t>(k_cur & 0xFFFFFFFFULL);
                 prefix[pre + 1] += 1;
                 uint64_t v = 0;
                 if (kept.size() == 1) {
@@ -1581,9 +1913,24 @@ inline int build_index(const BuildConfig& cfg) {
                     n_overflow += kept.size();
                 }
                 if (!detail::write_all(f_ks, &suf, sizeof(suf)) || !detail::write_all(f_vl, &v, sizeof(v))) {
-                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); if (f_rm) std::fclose(f_rm);
                     cleanup_tmps();
                     return lit::EXIT_INPUT_ERR;
+                }
+                if (qside_decoy) {
+                    while (ri < rbuf.size() && rbuf[ri] < k_cur) ++ri;
+                    if (ri < rbuf.size() && rbuf[ri] == k_cur) {
+                        rm_cur_word |= (1ULL << (n_keys & 63ULL));
+                    }
+                    if ((n_keys & 63ULL) == 63ULL) {
+                        if (!detail::write_all(f_rm, &rm_cur_word, sizeof(rm_cur_word))) {
+                            std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); std::fclose(f_rm);
+                            cleanup_tmps();
+                            return lit::EXIT_INPUT_ERR;
+                        }
+                        rm_cur_word = 0ULL;
+                        ++rm_words_written;
+                    }
                 }
                 ++n_keys;
 
@@ -1595,9 +1942,10 @@ inline int build_index(const BuildConfig& cfg) {
                     prev_g = g;
                     if (is_target_key) {
                         genomes[g].n_indexed_keys += 1;
-                        if (k54 <= (genomes[g].ani_sketch_thresh >> KEY54_SHIFT) &&
+                        const uint64_t sk54 = sbuf[i].h >> KEY54_SHIFT;
+                        if (sk54 <= (genomes[g].ani_sketch_thresh >> KEY54_SHIFT) &&
                             g_sketches[g].size() < MAX_SKETCH_SIZE) {
-                            g_sketches[g].push_back(suf);
+                            g_sketches[g].push_back(static_cast<uint32_t>(sk54 & 0xFFFFFFFFULL));
                         }
                     } else {
                         genomes[g].n_decoy_keys += 1;
@@ -1609,13 +1957,26 @@ inline int build_index(const BuildConfig& cfg) {
         sbuf.clear();
     }
     std::vector<ShardRec>().swap(sbuf);
+    std::vector<uint64_t>().swap(rbuf);
+    if (qside_decoy && (n_keys & 63ULL) != 0ULL) {
+        if (!detail::write_all(f_rm, &rm_cur_word, sizeof(rm_cur_word))) {
+            std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov); std::fclose(f_rm);
+            cleanup_tmps();
+            return lit::EXIT_INPUT_ERR;
+        }
+        ++rm_words_written;
+    }
+    if (qside_decoy) {
+        for (uint32_t g = 0; g < n_genomes; ++g) genomes[g].n_decoy_keys = genomes[g].n_indexed_keys;
+    }
     if (std::fflush(f_ks) != 0 || std::fclose(f_ks) != 0 ||
         std::fflush(f_vl) != 0 || std::fclose(f_vl) != 0 ||
-        std::fflush(f_ov) != 0 || std::fclose(f_ov) != 0) {
+        std::fflush(f_ov) != 0 || std::fclose(f_ov) != 0 ||
+        (qside_decoy && (std::fflush(f_rm) != 0 || std::fclose(f_rm) != 0))) {
         cleanup_tmps();
         return lit::EXIT_INPUT_ERR;
     }
-    for (uint32_t p = 1; p <= PREFIX_SIZE; ++p) prefix[p] += prefix[p - 1];
+    for (uint64_t p = 1ULL; p <= prefix_size; ++p) prefix[static_cast<size_t>(p)] += prefix[static_cast<size_t>(p - 1ULL)];
 
     // Flatten per-genome sorted sub-sketch hashes.
     std::vector<uint32_t> flat_sketches;
@@ -1626,10 +1987,10 @@ inline int build_index(const BuildConfig& cfg) {
         if (static_cast<uint64_t>(flat_sketches.size()) > LITTORAL_MAX_SKETCH_HASHES ||
             LITTORAL_MAX_SKETCH_HASHES - static_cast<uint64_t>(flat_sketches.size()) < static_cast<uint64_t>(v.size())) {
             cleanup_tmps();
-            std::cerr << "error: total containment sketch hashes exceed 32-bit offset limit (" << LITTORAL_MAX_SKETCH_HASHES << ")\n";
+            std::cerr << "error: total containment sketch hashes exceed format offset limit (" << LITTORAL_MAX_SKETCH_HASHES << ")\n";
             return lit::EXIT_INPUT_ERR;
         }
-        genomes[g].sketch_offset = static_cast<uint32_t>(flat_sketches.size());
+        genomes[g].sketch_offset = static_cast<uint64_t>(flat_sketches.size());
         genomes[g].sketch_size = static_cast<uint32_t>(v.size());
         flat_sketches.insert(flat_sketches.end(), v.begin(), v.end());
         std::vector<uint32_t>().swap(v);
@@ -1646,9 +2007,12 @@ inline int build_index(const BuildConfig& cfg) {
         + ",\"k\":" + std::to_string(K_MER)
         + ",\"s\":" + std::to_string(S_MER)
         + ",\"t\":" + std::to_string(T_OFF)
+        + ",\"prefix_bits\":" + std::to_string(prefix_bits)
+        + ",\"amr_prefix_bits\":" + std::to_string(AMR_PREFIX_BITS)
         + ",\"n_keys\":" + std::to_string(n_keys)
         + ",\"n_overflow\":" + std::to_string(n_overflow)
         + ",\"host_fpr\":" + std::to_string(host_fpr)
+        + ",\"query_side_decoys\":" + std::string(qside_decoy ? "true" : "false")
         + ",\"canonical_contigs\":true"
         + "}\n";
 
@@ -1660,7 +2024,12 @@ inline int build_index(const BuildConfig& cfg) {
             species[si].flags |= SPECIES_FLAG_CORE_COLLAPSED;
         }
     }
-    IndexHeaderDisk hdr{};
+    uint64_t cur = sizeof(IDX_MAGIC) + sizeof(uint64_t) + meta_json.size();
+    cur = align_up(cur, 8ULL);
+    uint64_t hdr_off = cur;
+    cur += sizeof(IndexHeaderDiskV3);
+
+    IndexHeaderDiskV3 hdr{};
     hdr.format_version = FORMAT_VERSION;
     hdr.k_mer = K_MER;
     hdr.s_mer = S_MER;
@@ -1671,6 +2040,12 @@ inline int build_index(const BuildConfig& cfg) {
     hdr.n_amr = static_cast<uint32_t>(amr_genes.size());
     hdr.has_host = !cfg.host_paths.empty() ? 1U : 0U;
     hdr.has_amr = !amr_genes.empty() ? 1U : 0U;
+    hdr.prefix_bits = prefix_bits;
+    hdr.amr_prefix_bits = static_cast<uint32_t>(AMR_PREFIX_BITS);
+    hdr.flags = HDR_FLAG_CANONICAL_CONTIGS | (qside_decoy ? HDR_FLAG_QUERY_SIDE_DECOYS : 0U);
+    hdr.reserved0 = 0U;
+    hdr.hdr_off = hdr_off;
+    hdr.meta_len = static_cast<uint64_t>(meta_json.size());
     hdr.total_bp = total_bp;
     hdr.total_decoy_bp = total_bp;
     hdr.host_n_blocks = bloom.n_blocks();
@@ -1681,11 +2056,7 @@ inline int build_index(const BuildConfig& cfg) {
     hdr.n_overflow = n_overflow;
     hdr.n_amr_keys = amr_key_suf.size();
     hdr.n_amr_overflow = amr_overflow.size();
-
-    uint64_t cur = sizeof(IDX_MAGIC) + sizeof(uint64_t) + meta_json.size();
-    cur = align_up(cur, 8ULL);
-    uint64_t hdr_off = cur;
-    cur += sizeof(IndexHeaderDisk);
+    hdr.n_chunk_entries = 0ULL;
 
     auto place = [&](uint64_t bytes, uint64_t align) -> uint64_t {
         cur = align_up(cur, align);
@@ -1693,19 +2064,20 @@ inline int build_index(const BuildConfig& cfg) {
         cur += bytes;
         return off;
     };
-    hdr.off_genomes = place(genomes.size() * sizeof(GenomeDisk), 8);
+    hdr.off_genomes = place(genomes.size() * sizeof(GenomeDiskV3), 8);
     hdr.off_species = place(species.size() * sizeof(SpeciesDisk), 8);
     hdr.off_taxa = place(taxa.size() * sizeof(TaxonDisk), 8);
     hdr.off_amr = place(amr_genes.size() * sizeof(AmrDisk), 8);
     hdr.off_str_pool = place(spool.data.size(), 8);
     hdr.off_sketch_hashes = place(flat_sketches.size() * sizeof(uint32_t), 8);
     hdr.off_host_bloom = place(bloom.byte_size(), 64);
-    hdr.off_prefix = place(prefix.size() * sizeof(uint32_t), 8);
+    hdr.off_prefix = place(prefix.size() * sizeof(uint64_t), 8);
     hdr.off_key_suf = place(n_keys * sizeof(uint32_t), 8);
     hdr.off_val = place(n_keys * sizeof(uint64_t), 8);
     hdr.off_overflow = place(n_overflow * sizeof(uint64_t), 8);
+    const uint64_t off_rm_file = qside_decoy ? place(rm_words_written * sizeof(uint64_t), 8) : 0ULL;
     if (hdr.has_amr) {
-        hdr.off_amr_prefix = place(amr_prefix.size() * sizeof(uint32_t), 8);
+        hdr.off_amr_prefix = place(amr_prefix.size() * sizeof(uint64_t), 8);
         hdr.off_amr_key_suf = place(amr_key_suf.size() * sizeof(uint32_t), 8);
         hdr.off_amr_val = place(amr_val.size() * sizeof(uint64_t), 8);
         hdr.off_amr_overflow = place(amr_overflow.size() * sizeof(uint64_t), 8);
@@ -1754,15 +2126,19 @@ inline int build_index(const BuildConfig& cfg) {
            && pad_to(hdr.off_sketch_hashes) && emit(flat_sketches.data(), flat_sketches.size() * sizeof(uint32_t))
            && pad_to(hdr.off_host_bloom) && emit(bloom.data(), bloom.byte_size());
     bloom.clear(); // free 512 MB before streaming postings
-    ok = ok && pad_to(hdr.off_prefix) && emit(prefix.data(), prefix.size() * sizeof(uint32_t))
+    ok = ok && pad_to(hdr.off_prefix) && emit(prefix.data(), prefix.size() * sizeof(uint64_t))
             && pad_to(hdr.off_key_suf) && detail::copy_file_to(fout, ks_path, n_keys * sizeof(uint32_t));
     wpos = hdr.off_key_suf + n_keys * sizeof(uint32_t);
     ok = ok && pad_to(hdr.off_val) && detail::copy_file_to(fout, vl_path, n_keys * sizeof(uint64_t));
     wpos = hdr.off_val + n_keys * sizeof(uint64_t);
     ok = ok && pad_to(hdr.off_overflow) && detail::copy_file_to(fout, ov_path, n_overflow * sizeof(uint64_t));
     wpos = hdr.off_overflow + n_overflow * sizeof(uint64_t);
+    if (qside_decoy && rm_words_written > 0ULL) {
+        ok = ok && pad_to(off_rm_file) && detail::copy_file_to(fout, rm_path, rm_words_written * sizeof(uint64_t));
+        wpos = off_rm_file + rm_words_written * sizeof(uint64_t);
+    }
     if (hdr.has_amr) {
-        ok = ok && pad_to(hdr.off_amr_prefix) && emit(amr_prefix.data(), amr_prefix.size() * sizeof(uint32_t))
+        ok = ok && pad_to(hdr.off_amr_prefix) && emit(amr_prefix.data(), amr_prefix.size() * sizeof(uint64_t))
                 && pad_to(hdr.off_amr_key_suf) && emit(amr_key_suf.data(), amr_key_suf.size() * sizeof(uint32_t))
                 && pad_to(hdr.off_amr_val) && emit(amr_val.data(), amr_val.size() * sizeof(uint64_t))
                 && pad_to(hdr.off_amr_overflow) && emit(amr_overflow.data(), amr_overflow.size() * sizeof(uint64_t));
@@ -1774,6 +2150,7 @@ inline int build_index(const BuildConfig& cfg) {
     ::unlink(ks_path.c_str());
     ::unlink(vl_path.c_str());
     ::unlink(ov_path.c_str());
+    ::unlink(rm_path.c_str());
     if (ok && wpos == hdr.total_file_bytes) {
         // Compute full-body checksum and patch header (plus header_checksum) before fsync & atomic rename.
         int rfd = ::open(out_tmp.c_str(), O_RDWR);
@@ -1788,7 +2165,12 @@ inline int build_index(const BuildConfig& cfg) {
             } else {
                 hdr.body_checksum = bchk;
                 hdr.header_checksum = 0;
-                hdr.header_checksum = fnv1a_64(&hdr, sizeof(hdr));
+                std::vector<uint8_t> pre_buf(static_cast<size_t>(hdr_off + sizeof(IndexHeaderDiskV3)), 0U);
+                std::memcpy(pre_buf.data(), IDX_MAGIC, sizeof(IDX_MAGIC));
+                std::memcpy(pre_buf.data() + sizeof(IDX_MAGIC), &mlen, sizeof(mlen));
+                std::memcpy(pre_buf.data() + sizeof(IDX_MAGIC) + sizeof(mlen), meta_json.data(), meta_json.size());
+                std::memcpy(pre_buf.data() + hdr_off, &hdr, sizeof(IndexHeaderDiskV3));
+                hdr.header_checksum = fnv1a_64(pre_buf.data(), pre_buf.size());
                 const uint8_t* hp = reinterpret_cast<const uint8_t*>(&hdr);
                 size_t wrote = 0;
                 while (wrote < sizeof(hdr)) {

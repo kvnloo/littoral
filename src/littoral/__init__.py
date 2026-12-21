@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Union
 from ._backend import build_native, get_binary
 from ._rescue import rescue_unclassified
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 __all__ = [
     "__version__",
     "build_native",
@@ -37,6 +37,7 @@ def build_index(
     host: Optional[Union[str, Path, Iterable[Union[str, Path]]]] = None,
     amr: Optional[Union[str, Path]] = None,
     threads: int = 1,
+    query_side_decoys: bool = False,
 ) -> Path:
     """Build a compact LITTORAL binary index with optional host and AMR layers."""
     binary = get_binary()
@@ -53,6 +54,8 @@ def build_index(
             cmd += ["--host", host_arg]
     if amr is not None:
         cmd += ["--amr", str(amr)]
+    if query_side_decoys:
+        cmd.append("--query-side-decoys")
     _run_checked(cmd)
     return Path(out)
 

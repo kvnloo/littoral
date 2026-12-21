@@ -95,7 +95,7 @@ def test_sketch_threshold_uses_shifted_key(tmp_path: Path):
         '      uint32_t off = static_cast<uint32_t>(idx * 25);\n'
         '      sc.anchors.push_back({(0U << 1) | 0U, 3000U + off, off, 1, static_cast<uint16_t>(idx)});\n'
         '      sc_null.anchors.push_back({(0U << 1) | 0U, 3000U + off, off, 1, static_cast<uint16_t>(idx)});\n'
-        '      sc_decoy.anchors.push_back({(1U << 21) | (0U << 1) | 0U, 3000U + off, off, 1, static_cast<uint16_t>(idx)});\n'
+        '      sc_decoy.anchors.push_back({make_anchor_key(0U, true, 0U), 3000U + off, off, 1, static_cast<uint16_t>(idx)});\n'
         '    }\n'
         '    chain_read_anchors(sc, sb, th_max, 1, KEY54_SHIFT, &hb, is_dense);\n'
         '    chain_read_anchors(sc_null, sb, nullptr, 1, KEY54_SHIFT, &hb, is_dense);\n'

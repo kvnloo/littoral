@@ -176,15 +176,23 @@ def test_c2_stream_corruption_key54_and_read_once_boundary_invariants(tmp_path: 
     sz = len(data)
     meta_len = struct.unpack_from("<Q", data, 16)[0]
     hdr_off = ((24 + meta_len + 7) // 8) * 8
-    w = struct.unpack_from("<10I28Q", data, hdr_off)
-    off_prefix, off_ks, off_val, off_ov = w[27], w[28], w[29], w[30]
-    begin = hdr_off + 264
+    fmt_ver = struct.unpack_from("<I", data, hdr_off)[0]
+    if fmt_ver == 2:
+        w = struct.unpack_from("<10I28Q", data, hdr_off)
+        off_prefix, off_ks, off_val, off_ov = w[27], w[28], w[29], w[30]
+        hdr_sz = 264
+    else:
+        assert fmt_ver == 3
+        w = struct.unpack_from("<14I32Q", data, hdr_off)
+        off_prefix, off_ks, off_val, off_ov = w[34], w[35], w[36], w[37]
+        hdr_sz = 312
+    begin = hdr_off + hdr_sz
     end = sz - 16
 
-    # Bit flips at magic, header, front, prefix, key_suf, val, overflow, tail must ALL be refused
+    # Bit flips at magic, metadata JSON, padding, header, front, prefix, key_suf, val, overflow, tail must ALL be refused
     # even on an EMPTY FASTQ, leaving ZERO files in out_dir!
     bin_p = str(littoral.get_binary())
-    probe_offsets = [0, 15, hdr_off, hdr_off + 263, begin, off_prefix, off_ks, off_val, off_ov, end - 1, sz - 1]
+    probe_offsets = [0, 15, 16, 24, 24 + meta_len - 1, hdr_off - 1, hdr_off, hdr_off + hdr_sz - 1, begin, off_prefix, off_ks, off_val, off_ov, end - 1, sz - 1]
     for pos in probe_offsets:
         dmg = tmp_path / f"dmg_{pos}.lit"
         buf = bytearray(data)

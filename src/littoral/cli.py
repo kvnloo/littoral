@@ -18,7 +18,7 @@ def _print_help() -> None:
         f"littoral {__version__}\n"
         "Usage:\n"
         "  littoral build --manifest <genomes.tsv> --taxonomy <taxonomy.tsv> --out <index> "
-        "[--host <fa1,fa2>] [--amr <amr.fa>] [--threads N]\n"
+        "[--host <fa1,fa2>] [--amr <amr.fa>] [--query-side-decoys] [--threads N]\n"
         "  littoral profile --index <index> --r1 <r1.fq[.gz]> [--r2 <r2.fq[.gz]>] "
         "--out-dir <dir> [--threads N] [--alpha F] [--alpha-rank F] [--index-mode auto|mmap|stream] [--emit-unclassified] [--emit-reads]\n"
         "  littoral classify ...   (alias for `profile --emit-reads`)\n"

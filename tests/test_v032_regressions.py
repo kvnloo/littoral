@@ -205,7 +205,7 @@ def test_capacity_guard_and_strong_markov_cpp(tmp_path: Path):
     tax = tmp_path / "t.tsv"; tax.write_text("taxid\tparent_taxid\trank\tname\n1\t1\tspecies\tS\n")
     outd = tmp_path / "cap_out"; outd.mkdir()
     pr = subprocess.run([str(bp), "build", "--manifest", str(man), "--taxonomy", str(tax), "--out", str(outd / "x.lit"), "--threads", "1"], capture_output=True, text=True)
-    assert pr.returncode == 2 and "32-bit bucket directory limit" in pr.stderr
+    assert pr.returncode == 2 and "bucket directory limit" in pr.stderr
     assert list(outd.iterdir()) == [], f"Leftover temp files: {list(outd.iterdir())}"
 
     cpp = tmp_path / "sm.cpp"

@@ -289,6 +289,7 @@ public:
     bool ok() const noexcept { return !has_err_; }
     bool is_eof() const noexcept { return eof_; }
     bool is_gzip() const noexcept { return is_gz_; }
+    int fd() const noexcept { return fp_ ? ::fileno(fp_) : -1; }
 
     // Seed unconsumed bytes back into the internal line buffer (used when falling back to getline).
     void seed_unconsumed(const char* data, size_t n, bool mark_eof = false) {
@@ -583,6 +584,7 @@ public:
     }
 
     bool is_gzip() const noexcept { return lr_.is_gzip(); }
+    int fd() const noexcept { return lr_.fd(); }
     // Peek first bytes without consuming them; returns true if the stream begins with FASTQ '@'.
     bool peek_is_fastq(std::string& err) {
         if (mode_ == 1) return true;

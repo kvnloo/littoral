@@ -23,7 +23,7 @@ void print_usage(std::ostream& os) {
     os << "littoral " << litd::VERSION_STR << "\n"
        << "Usage:\n"
        << "  littoral build --manifest <genomes.tsv> --taxonomy <taxonomy.tsv> --out <index_path>\n"
-       << "                 [--host <host1.fa.gz,host2.fa.gz>] [--amr <amr.fa>] [--threads N]\n"
+       << "                 [--host <host1.fa.gz,host2.fa.gz>] [--amr <amr.fa>] [--query-side-decoys] [--threads N]\n"
        << "  littoral profile --index <index_path> --r1 <reads1.fq[.gz]> [--r2 <reads2.fq[.gz]>]\n"
        << "                   --out-dir <dir> [--threads N] [--alpha F] [--alpha-rank F] [--index-mode auto|mmap|stream] [--emit-unclassified] [--emit-reads]\n";
 }
@@ -87,6 +87,7 @@ int cmd_build(int argc, char** argv) {
             split_comma(v, cfg.host_paths);
         }
         else if (arg == "--amr") { if (!need_val(cfg.amr_path)) return lit::EXIT_INPUT_ERR; }
+        else if (arg == "--query-side-decoys") { cfg.query_side_decoys = true; }
         else if (arg == "--threads") {
             std::string v;
             if (!need_val(v) || !parse_pos_int(v.c_str(), cfg.threads)) {

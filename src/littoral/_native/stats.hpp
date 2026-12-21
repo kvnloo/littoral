@@ -254,7 +254,8 @@ inline double estimate_p_surv_truncated(double sum_n, double sum_e, double n_cha
     double mean_e = sum_e / n_chains;
     double mean_n = sum_n / n_chains;
     if (mean_e <= 2.5) return std::clamp(sum_n / sum_e, 0.0, 1.0);
-    if (mean_n <= 2.001) return std::clamp(2.0 / (mean_e * 2.0), 1e-4, 0.25);
+    // Exact boundary MLE of Binomial truncated to N >= 2 at mean_n <= 2 is p = 0.
+    if (mean_n <= 2.001) return 0.0;
     double lo = 1e-5, hi = 1.0;
     for (int it = 0; it < 40; ++it) {
         double mid = 0.5 * (lo + hi);
@@ -662,7 +663,7 @@ inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
     if (nz_r.size() < 16U) { out.n_nz = static_cast<uint32_t>(nz_r.size()); return out; }
     std::sort(nz_u.begin(), nz_u.end());
     const uint32_t med_u0 = nz_u[nz_u.size() / 2];
-    const uint32_t mc0 = error_slot_min_count(med_u0, n_slots, std::clamp(eps_eff, 0.0, 0.25), tail_alpha);
+    const uint32_t mc0 = error_slot_min_count(med_u0, n_slots, std::clamp(eps_eff, 0.0, 0.75), tail_alpha);
     if (mc0 > 1U) {
         nz_u.clear(); nz_r.clear(); sum_u = 0; sum_r = 0;
         for (uint32_t u = 0; u < n_slots; ++u) {
@@ -715,51 +716,78 @@ inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
     return out;
 }
 
-struct AniDual {
-    double ani = 0.5;
-    double ani_hi = 0.5;
-    double se = 0.0;
-    double ani_ooa = 0.5;
-    double ani_ooa_hi = 1.0;
-    double ani_jack = 1.0;
-    double ani_jack_hi = 1.0;
-    double se_jack = 1.0;
+// Derived theoretical ceiling on per-base DNA substitution error rate (4-letter Jukes-Cantor limit = 3/4).
+static constexpr double MAX_DNA_ERR_RATE = 0.75;
+static constexpr double MAX_DNA_THETA = 1.3862943611198906; // -log(1 - 3/4) = log(4)
+
+struct AniOoaRaw {
+    bool valid = false;
+    bool used_ooa = false;
+    double p_hat = 0.0;
+    double p_lo = 0.0;
+    double p_hi = 1.0;
+    double n_eff = 1.0;
+    double ani_raw = 0.5;
+    double ani_raw_lo = 0.5;
+    double ani_raw_hi = 1.0;
+    double se_log_lo = 0.5;   // exact one-sided Wilson SE in log-ANI space (lower side)
+    double se_log_hi = 0.5;   // exact one-sided Wilson SE in log-ANI space (upper side)
 };
 
-// Combines two marginal one-sided 95% upper confidence bounds (not a joint 95% simultaneous bound),
-// with zero regime-switch gate and zero bias-as-variance inflation:
-//  (1) Strong-Markov out-of-anchor (OOA) disjoint syncmer ANI from exact associative uint64_t
-//      integer sums with fragment-level Cochran sandwich ratio variance (scaled by dup_factor =
-//      max(1, raw/uniq) for PCR-dup invariance) and one-sided Wilson upper bound (z = 1.6448536).
-//  (2) Whole-genome 16-block genomic jackknife doubly-truncated Poisson (DTP) containment ANI.
-//      Starting from T = max(2, median_nz), advances T upward until the remaining upper tail
-//      c > T significantly exceeds the Fisher-SE-inflated (Z_99 = 2.326347874) right-censored DTP expectation (poisson_sf < tail_alpha),
-//      separating single-copy bulk (1 <= c <= T) from high-copy repeats/hotspots (c > T) without
-//      clamping bias, floored by exact DTP Fisher-information variance and Student-t_{0.95, 15}.
-inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
-                                 uint64_t sum_yy16, uint64_t sum_ye16, uint64_t sum_ee16,
-                                 uint64_t n_frags, double dup_factor,
-                                 double fallback_n, double fallback_e, double fallback_chains,
-                                 const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
-                                 double eps_eff, int k_mer, double z = 1.6448536269514722,
-                                 double tail_alpha = 0.01, uint64_t sum_nd = 0) {
-    AniDual out;
+struct AniJack {
+    bool has_jack = false;
+    double ani_jack = 1.0;
+    double ani_jack_lo = 0.5;
+    double ani_jack_hi = 1.0;
+    double se_jack = 1.0;
+    uint32_t med_u = 0;
+    uint32_t min_c_used = 1;
+};
+
+struct AniDual {
+    double ani = 0.5;
+    double ani_lo = 0.5;
+    double ani_hi = 0.5;
+    double ani_lo_call = 0.5;
+    double ani_hi_call = 0.5;
+    double se = 0.0;
+    double ani_ooa = 0.5;
+    double ani_ooa_lo = 0.5;
+    double ani_ooa_hi = 1.0;
+    double se_ooa = 0.5;
+    double ani_ooa_raw = 0.5;
+    double ani_ooa_raw_lo = 0.5;
+    double ani_ooa_raw_hi = 1.0;
+    double ani_jack = 1.0;
+    double ani_jack_lo = 0.5;
+    double ani_jack_hi = 1.0;
+    double se_jack = 1.0;
+    bool has_jack = false;
+};
+
+// Exact Strong-Markov OOA raw read-level identity (eps-independent) with Cochran sandwich + Wilson bounds.
+inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
+                                      uint64_t sum_yy16, uint64_t sum_ye16, uint64_t sum_ee16,
+                                      uint64_t n_frags, double dup_factor,
+                                      double fallback_n, double fallback_e, double fallback_chains,
+                                      int k_mer, double z = 1.6448536269514722, uint64_t sum_nd = 0) noexcept {
+    AniOoaRaw out;
     const double kd = static_cast<double>(k_mer);
-    const double eps = std::clamp(eps_eff, 0.0, 0.25);
-    const double denom_err = std::max(0.5, 1.0 - eps);
     const double dfac = std::max(1.0, dup_factor);
     const double z2 = z * z;
-
-    // (1) Strong-Markov OOA + Cochran sandwich Wilson upper bound.
-    double se_ooa = 0.5;
     if (sum_e4 == 0) {
         double ps = estimate_p_surv_truncated(fallback_n, fallback_e, fallback_chains);
-        out.ani_ooa = std::clamp(std::pow(std::max(1e-6, ps), 1.0 / kd) / denom_err, 0.5, 1.0);
+        out.valid = (fallback_e > 0.0 && fallback_chains > 0.0);
+        out.used_ooa = false;
+        out.p_hat = ps;
         double ne = std::max(1.0, fallback_e / dfac);
-        double p_hi = std::min(1.0, (ps + z2 / (2.0 * ne) + z * std::sqrt((ps * (1.0 - ps) + z2 / (4.0 * ne)) / ne)) / (1.0 + z2 / ne));
-        out.ani_ooa_hi = std::clamp(std::pow(std::max(1e-6, p_hi), 1.0 / kd) / denom_err, 0.5, 1.0);
-        se_ooa = std::max(1e-4, (out.ani_ooa_hi - out.ani_ooa) / z);
+        out.n_eff = ne;
+        double rad = z * std::sqrt((ps * (1.0 - ps) + z2 / (4.0 * ne)) / ne);
+        out.p_lo = (ps > 0.0) ? std::max(0.0, (ps + z2 / (2.0 * ne) - rad) / (1.0 + z2 / ne)) : 0.0;
+        out.p_hi = std::min(1.0, (ps + z2 / (2.0 * ne) + rad) / (1.0 + z2 / ne));
     } else {
+        out.valid = true;
+        out.used_ooa = true;
         const double sy = 0.25 * static_cast<double>(sum_y4);
         const double se = 0.25 * static_cast<double>(sum_e4);
         const double syy = 0.0625 * static_cast<double>(sum_yy16);
@@ -776,193 +804,272 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
         const double n_eff = (p_hat > 0.0 && p_hat < 1.0 && var_p > 0.0)
             ? std::clamp(p_hat * (1.0 - p_hat) / var_p, 1.0, n_tr)
             : std::max(1.0, n_tr / dfac);
-        const double p_hi = std::min(1.0, (p_hat + z2 / (2.0 * n_eff) + z * std::sqrt((p_hat * (1.0 - p_hat) + z2 / (4.0 * n_eff)) / n_eff)) / (1.0 + z2 / n_eff));
-        out.ani_ooa = std::clamp(std::pow(std::max(1e-6, p_hat), 1.0 / kd) / denom_err, 0.5, 1.0);
-        out.ani_ooa_hi = std::clamp(std::pow(std::max(1e-6, p_hi), 1.0 / kd) / denom_err, 0.5, 1.0);
-        se_ooa = std::max(1e-4, (out.ani_ooa_hi - out.ani_ooa) / z);
+        const double rad = z * std::sqrt((p_hat * (1.0 - p_hat) + z2 / (4.0 * n_eff)) / n_eff);
+        out.p_hat = p_hat;
+        out.n_eff = n_eff;
+        out.p_lo = (p_hat > 0.0) ? std::max(0.0, (p_hat + z2 / (2.0 * n_eff) - rad) / (1.0 + z2 / n_eff)) : 0.0;
+        out.p_hi = std::min(1.0, (p_hat + z2 / (2.0 * n_eff) + rad) / (1.0 + z2 / n_eff));
     }
+    const double p_eff = std::max(1e-9, out.p_hat);
+    const double plo_eff = std::max(1e-9, out.p_lo);
+    const double phi_eff = std::max(1e-9, out.p_hi);
+    out.ani_raw = (out.p_hat > 0.0) ? std::clamp(std::pow(p_eff, 1.0 / kd), 0.25, 1.0) : 0.5;
+    out.ani_raw_lo = (out.p_lo > 0.0) ? std::clamp(std::pow(plo_eff, 1.0 / kd), 0.25, 1.0) : 0.25;
+    out.ani_raw_hi = std::clamp(std::pow(phi_eff, 1.0 / kd), 0.25, 1.0);
+    // Exact Wilson log-ANI standard errors (non-degenerate even at p_hat == 1.0).
+    const double log_a = std::log(std::max(1e-6, out.ani_raw));
+    const double log_lo = std::log(std::max(1e-6, out.ani_raw_lo));
+    const double log_hi = std::log(std::max(1e-6, out.ani_raw_hi));
+    out.se_log_lo = std::max(1e-6, (log_a - log_lo) / z);
+    out.se_log_hi = std::max(1e-6, (log_hi - log_a) / z);
+    if (out.p_hat >= 1.0 - 1e-12) out.se_log_hi = out.se_log_lo;
+    return out;
+}
 
-    // (2) Whole-genome 16-block genomic jackknife forward-search DTP containment ANI.
+// Whole-genome 16-block genomic jackknife forward-search DTP containment ANI.
+inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
+                                 double eps_eff, int k_mer, double tail_alpha = 0.01) {
+    AniJack out;
+    const double kd = static_cast<double>(k_mer);
+    const double eps = std::clamp(eps_eff, 0.0, MAX_DNA_ERR_RATE);
     constexpr int J = 16;
-    if (sk_size >= static_cast<uint32_t>(J) && sk_hits != nullptr && sk_blk != nullptr) {
-        std::vector<uint32_t> nz;
-        nz.reserve(std::min<uint32_t>(sk_size, 4096U));
-        uint32_t cmax = 0;
-        for (uint32_t u = 0; u < sk_size; ++u) {
-            uint32_t c = sk_hits[u];
-            if (c > 0) {
-                nz.push_back(c);
-                if (c > cmax) cmax = c;
-            }
+    if (sk_size < static_cast<uint32_t>(J) || sk_hits == nullptr || sk_blk == nullptr) return out;
+    std::vector<uint32_t> nz;
+    nz.reserve(std::min<uint32_t>(sk_size, 4096U));
+    uint32_t cmax = 0;
+    for (uint32_t u = 0; u < sk_size; ++u) {
+        uint32_t c = sk_hits[u];
+        if (c > 0) {
+            nz.push_back(c);
+            if (c > cmax) cmax = c;
         }
-        const uint32_t tot_nz = static_cast<uint32_t>(nz.size());
-        if (tot_nz >= static_cast<uint32_t>(J) && cmax >= 2U) {
-            std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
-            uint32_t med = nz[nz.size() / 2];
-            const uint32_t min_c = error_slot_min_count(med, sk_size, eps, tail_alpha);
-            if (min_c > 1U) {
-                nz.erase(std::remove_if(nz.begin(), nz.end(), [&](uint32_t v) { return v < min_c; }), nz.end());
-                if (nz.size() < static_cast<size_t>(J)) {
-                    // Too few non-error slots remain for jackknife; skip to OOA alone.
-                    cmax = 0U;
-                } else {
-                    std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
-                    med = nz[nz.size() / 2];
-                }
-            }
-            uint32_t H = std::min<uint32_t>(cmax, 4096U);
-            uint32_t T = std::min<uint32_t>(H, std::max<uint32_t>(2U, med));
-            if (med < 40U) {
-                std::vector<uint32_t> hist(static_cast<size_t>(H) + 1U, 0U);
-                for (uint32_t c : nz) {
-                    if (c <= H) hist[c] += 1U;
-                }
-                uint32_t cum_n = 0;
-                uint64_t cum_s = 0;
-                for (uint32_t c = 1U; c <= T; ++c) {
-                    cum_n += hist[c];
-                    cum_s += static_cast<uint64_t>(c) * hist[c];
-                }
-                while (T < H) {
-                    uint32_t obs_gt = tot_nz - cum_n;
-                    if (obs_gt == 0U) break;
-                    if (cum_n >= DTP_MIN_BULK_BINS && cum_s > cum_n && cum_s < static_cast<uint64_t>(cum_n) * T) {
-                        double r_t = static_cast<double>(cum_s) / static_cast<double>(cum_n);
-                        double lam_t = solve_dtp_lambda(r_t, T);
-                        if (std::isfinite(lam_t) && lam_t > 1e-9) {
-                            double mt = 0.0, vt = 0.0, p_in = 0.0, p_gt = 0.0;
-                            dtp_moments(lam_t, T, mt, vt, p_in, p_gt);
-                            if (p_in > 1e-12 && vt > 1e-12) {
-                                // Account for Fisher-information uncertainty in log(lam_t) via one-sided upper bound
-                                // so mild sampling error in lam_t never prematurely truncates a pure Poisson bulk.
-                                double se_log_lam = 1.0 / std::sqrt(static_cast<double>(cum_n) * vt);
-                                constexpr double Z_99 = 2.3263478740408408; // exact one-sided Phi^{-1}(1 - 0.01)
-                                double lam_hi = lam_t * std::exp(std::min(4.0, Z_99 * se_log_lam));
-                                double mth = 0.0, vth = 0.0, p_in_h = 0.0, p_gt_h = 0.0;
-                                dtp_moments(lam_hi, T, mth, vth, p_in_h, p_gt_h);
-                                if (p_in_h > 1e-12) {
-                                    double exp_gt = static_cast<double>(cum_n) * p_gt_h / p_in_h;
-                                    if (poisson_sf(obs_gt, exp_gt) < tail_alpha) break;
-                                }
-                            }
+    }
+    const uint32_t tot_nz = static_cast<uint32_t>(nz.size());
+    if (tot_nz < static_cast<uint32_t>(J) || cmax < 2U) return out;
+    std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
+    uint32_t med = nz[nz.size() / 2];
+    out.med_u = med;
+    const uint32_t min_c = error_slot_min_count(med, sk_size, eps, tail_alpha);
+    out.min_c_used = min_c;
+    if (min_c > 1U) {
+        nz.erase(std::remove_if(nz.begin(), nz.end(), [&](uint32_t v) { return v < min_c; }), nz.end());
+        if (nz.size() < static_cast<size_t>(J)) return out;
+        std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
+        med = nz[nz.size() / 2];
+    }
+    uint32_t H = std::min<uint32_t>(cmax, 4096U);
+    uint32_t T = std::min<uint32_t>(H, std::max<uint32_t>(2U, med));
+    if (med < 40U) {
+        std::vector<uint32_t> hist(static_cast<size_t>(H) + 1U, 0U);
+        for (uint32_t c : nz) {
+            if (c <= H) hist[c] += 1U;
+        }
+        uint32_t cum_n = 0;
+        uint64_t cum_s = 0;
+        for (uint32_t c = 1U; c <= T; ++c) {
+            cum_n += hist[c];
+            cum_s += static_cast<uint64_t>(c) * hist[c];
+        }
+        const uint32_t nz_clean = static_cast<uint32_t>(nz.size());
+        while (T < H) {
+            uint32_t obs_gt = (nz_clean > cum_n) ? (nz_clean - cum_n) : 0U;
+            if (obs_gt == 0U) break;
+            if (cum_n >= DTP_MIN_BULK_BINS && cum_s > cum_n && cum_s < static_cast<uint64_t>(cum_n) * T) {
+                double r_t = static_cast<double>(cum_s) / static_cast<double>(cum_n);
+                double lam_t = solve_dtp_lambda(r_t, T);
+                if (std::isfinite(lam_t) && lam_t > 1e-9) {
+                    double mt = 0.0, vt = 0.0, p_in = 0.0, p_gt = 0.0;
+                    dtp_moments(lam_t, T, mt, vt, p_in, p_gt);
+                    if (p_in > 1e-12 && vt > 1e-12) {
+                        double se_log_lam = 1.0 / std::sqrt(static_cast<double>(cum_n) * vt);
+                        constexpr double Z_99 = 2.3263478740408408;
+                        double lam_hi = lam_t * std::exp(std::min(4.0, Z_99 * se_log_lam));
+                        double mth = 0.0, vth = 0.0, p_in_h = 0.0, p_gt_h = 0.0;
+                        dtp_moments(lam_hi, T, mth, vth, p_in_h, p_gt_h);
+                        if (p_in_h > 1e-12) {
+                            double exp_gt = static_cast<double>(cum_n) * p_gt_h / p_in_h;
+                            if (poisson_sf(obs_gt, exp_gt) < tail_alpha) break;
                         }
                     }
-                    ++T;
-                    cum_n += hist[T];
-                    cum_s += static_cast<uint64_t>(T) * hist[T];
                 }
             }
-            uint32_t blk_in_n[J] = {0};
-            uint64_t blk_in_s[J] = {0};
-            uint32_t blk_hi_n[J] = {0};
-            uint32_t tot_in_n = 0;
-            uint64_t tot_in_s = 0;
-            uint32_t tot_hi_n = 0;
-            for (uint32_t u = 0; u < sk_size; ++u) {
-                uint32_t c = sk_hits[u];
-                if (c < min_c) continue;
-                uint8_t b = sk_blk[u] & 15U;
-                if (c <= T) {
-                    blk_in_n[b] += 1;
-                    blk_in_s[b] += c;
-                    tot_in_n += 1;
-                    tot_in_s += c;
-                } else {
-                    blk_hi_n[b] += 1;
-                    tot_hi_n += 1;
-                }
-            }
-            auto eval_ani = [&](uint32_t nin, uint64_t sin, uint32_t nhi, double m_exp,
-                                bool& ok, double& s_bulk_out, double& lam_out,
-                                double& mt_out, double& vt_out, double& pin_out) -> double {
-                s_bulk_out = 0.0; lam_out = 0.0; mt_out = 1.0; vt_out = 0.0; pin_out = 1.0;
-                if (med >= 40U) {
-                    double s_tot = static_cast<double>(nin + nhi);
-                    double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
-                    s_bulk_out = static_cast<double>(nin); lam_out = static_cast<double>(med);
-                    ok = true;
-                    return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
-                }
-                if (nin == 0 || sin <= nin) { ok = false; return 1.0; }
-                double r = static_cast<double>(sin) / static_cast<double>(nin);
-                double lam = solve_dtp_lambda(r, T);
-                if (!std::isfinite(lam)) {
-                    double s_tot = static_cast<double>(nin + nhi);
-                    double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
-                    s_bulk_out = static_cast<double>(nin); lam_out = lam;
-                    ok = true;
-                    return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
-                }
-                double mt = 0.0, vt = 0.0, p_in = 0.0, p_gt = 0.0;
-                dtp_moments(lam, T, mt, vt, p_in, p_gt);
-                if (p_in <= 1e-12) { ok = false; return 1.0; }
-                // Unobserved zero-count bulk keys are nin * exp(-lam) / p_in; nhi already includes
-                // the observed Poisson tail above T alongside any high-copy outliers, so do not
-                // double-count the bulk keys above T.
-                double p_0 = (lam >= 40.0) ? 0.0 : std::exp(-lam);
-                double s_bulk = static_cast<double>(nin) * (p_0 + p_in) / p_in;
-                double s_tot = s_bulk + static_cast<double>(nhi);
-                double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
-                s_bulk_out = s_bulk; lam_out = lam; mt_out = mt; vt_out = vt; pin_out = p_in;
-                ok = true;
-                return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
-            };
-            bool ok_full = false;
-            double s_bulk_f = 0.0, lam_f = 0.0, mt_f = 1.0, vt_f = 0.0, pin_f = 1.0;
-            double a_full = eval_ani(tot_in_n, tot_in_s, tot_hi_n, static_cast<double>(sk_size),
-                                     ok_full, s_bulk_f, lam_f, mt_f, vt_f, pin_f);
-            if (ok_full && cmax >= 2U) {
-                double aj[J];
-                double mean_aj = 0.0;
-                const double m_loo = static_cast<double>(sk_size) * (static_cast<double>(J - 1) / static_cast<double>(J));
-                for (int j = 0; j < J; ++j) {
-                    bool okj = false;
-                    double sb = 0.0, lm = 0.0, mt = 0.0, vt = 0.0, pi = 0.0;
-                    aj[j] = eval_ani(tot_in_n - blk_in_n[j], tot_in_s - blk_in_s[j],
-                                     tot_hi_n - blk_hi_n[j], m_loo, okj, sb, lm, mt, vt, pi);
-                    mean_aj += aj[j];
-                }
-                mean_aj /= static_cast<double>(J);
-                double ss = 0.0;
-                for (int j = 0; j < J; ++j) {
-                    double d = aj[j] - mean_aj;
-                    ss += d * d;
-                }
-                double var_jack = (static_cast<double>(J - 1) / static_cast<double>(J)) * ss;
-                double s_tot_f = s_bulk_f + static_cast<double>(tot_hi_n);
-                double c_hat_f = std::clamp(s_tot_f / static_cast<double>(sk_size), 1e-6, 1.0);
-                double var_s = s_tot_f * (1.0 - c_hat_f);
-                if (med < 40U && std::isfinite(lam_f) && tot_in_n > 0U && pin_f > 1e-12 && vt_f > 1e-12) {
-                    // Exact delta-method variance of S_hat = nin * (1 + p0/pin) + nhi:
-                    // d/d(log lam) [p0/pin] = -mt * (p0/pin), Var(log lam_hat | nin) = 1 / (nin * vt).
-                    double p0_f = (lam_f >= 40.0) ? 0.0 : std::exp(-lam_f);
-                    double s0_f = static_cast<double>(tot_in_n) * p0_f / pin_f;
-                    double nin_d = static_cast<double>(tot_in_n);
-                    var_s += s0_f * (1.0 + p0_f / pin_f)
-                           + (s0_f * s0_f * mt_f * mt_f) / (nin_d * vt_f);
-                }
-                double var_fish = (s_tot_f > 0.0)
-                    ? (a_full / kd) * (a_full / kd) * (var_s / (s_tot_f * s_tot_f))
-                    : 1.0;
-                double se_j = std::sqrt(std::max(var_jack, var_fish));
-                constexpr double T_95_15 = 1.753050355692555; // exact one-sided Student-t_{0.95, df=15}
-                out.ani_jack = a_full;
-                out.se_jack = se_j;
-                out.ani_jack_hi = std::min(1.0, a_full + T_95_15 * se_j);
-            }
+            ++T;
+            cum_n += hist[T];
+            cum_s += static_cast<uint64_t>(T) * hist[T];
         }
     }
-
-    if (out.ani_jack_hi < out.ani_ooa_hi) {
-        out.ani = out.ani_jack;
-        out.ani_hi = out.ani_jack_hi;
-        out.se = std::max(0.0, (out.ani_hi - out.ani) / z);
-    } else {
-        out.ani = out.ani_ooa;
-        out.ani_hi = out.ani_ooa_hi;
-        out.se = se_ooa;
+    uint32_t blk_in_n[J] = {0};
+    uint64_t blk_in_s[J] = {0};
+    uint32_t blk_hi_n[J] = {0};
+    uint32_t tot_in_n = 0;
+    uint64_t tot_in_s = 0;
+    uint32_t tot_hi_n = 0;
+    for (uint32_t u = 0; u < sk_size; ++u) {
+        uint32_t c = sk_hits[u];
+        if (c < min_c) continue;
+        uint8_t b = sk_blk[u] & 15U;
+        if (c <= T) {
+            blk_in_n[b] += 1;
+            blk_in_s[b] += c;
+            tot_in_n += 1;
+            tot_in_s += c;
+        } else {
+            blk_hi_n[b] += 1;
+            tot_hi_n += 1;
+        }
+    }
+    auto eval_ani = [&](uint32_t nin, uint64_t sin, uint32_t nhi, double m_exp,
+                        bool& ok, double& s_bulk_out, double& lam_out,
+                        double& mt_out, double& vt_out, double& pin_out) -> double {
+        s_bulk_out = 0.0; lam_out = 0.0; mt_out = 1.0; vt_out = 0.0; pin_out = 1.0;
+        if (med >= 40U) {
+            double s_tot = static_cast<double>(nin + nhi);
+            double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
+            s_bulk_out = static_cast<double>(nin); lam_out = static_cast<double>(med);
+            ok = true;
+            return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
+        }
+        if (nin == 0 || sin <= nin) { ok = false; return 1.0; }
+        double r = static_cast<double>(sin) / static_cast<double>(nin);
+        double lam = solve_dtp_lambda(r, T);
+        if (!std::isfinite(lam)) {
+            double s_tot = static_cast<double>(nin + nhi);
+            double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
+            s_bulk_out = static_cast<double>(nin); lam_out = lam;
+            ok = true;
+            return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
+        }
+        double mt = 0.0, vt = 0.0, p_in = 0.0, p_gt = 0.0;
+        dtp_moments(lam, T, mt, vt, p_in, p_gt);
+        if (p_in <= 1e-12) { ok = false; return 1.0; }
+        double p_0 = (lam >= 40.0) ? 0.0 : std::exp(-lam);
+        double s_bulk = static_cast<double>(nin) * (p_0 + p_in) / p_in;
+        double s_tot = s_bulk + static_cast<double>(nhi);
+        double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
+        s_bulk_out = s_bulk; lam_out = lam; mt_out = mt; vt_out = vt; pin_out = p_in;
+        ok = true;
+        return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
+    };
+    bool ok_full = false;
+    double s_bulk_f = 0.0, lam_f = 0.0, mt_f = 1.0, vt_f = 0.0, pin_f = 1.0;
+    double a_full = eval_ani(tot_in_n, tot_in_s, tot_hi_n, static_cast<double>(sk_size),
+                             ok_full, s_bulk_f, lam_f, mt_f, vt_f, pin_f);
+    if (ok_full && cmax >= 2U) {
+        double aj[J];
+        double mean_aj = 0.0;
+        const double m_loo = static_cast<double>(sk_size) * (static_cast<double>(J - 1) / static_cast<double>(J));
+        for (int j = 0; j < J; ++j) {
+            bool okj = false;
+            double sb = 0.0, lm = 0.0, mt = 0.0, vt = 0.0, pi = 0.0;
+            aj[j] = eval_ani(tot_in_n - blk_in_n[j], tot_in_s - blk_in_s[j],
+                             tot_hi_n - blk_hi_n[j], m_loo, okj, sb, lm, mt, vt, pi);
+            mean_aj += aj[j];
+        }
+        mean_aj /= static_cast<double>(J);
+        double ss = 0.0;
+        for (int j = 0; j < J; ++j) {
+            double d = aj[j] - mean_aj;
+            ss += d * d;
+        }
+        double var_jack = (static_cast<double>(J - 1) / static_cast<double>(J)) * ss;
+        double s_tot_f = s_bulk_f + static_cast<double>(tot_hi_n);
+        double c_hat_f = std::clamp(s_tot_f / static_cast<double>(sk_size), 1e-6, 1.0);
+        double var_s = s_tot_f * (1.0 - c_hat_f);
+        if (med < 40U && std::isfinite(lam_f) && tot_in_n > 0U && pin_f > 1e-12 && vt_f > 1e-12) {
+            double p0_f = (lam_f >= 40.0) ? 0.0 : std::exp(-lam_f);
+            double s0_f = static_cast<double>(tot_in_n) * p0_f / pin_f;
+            double nin_d = static_cast<double>(tot_in_n);
+            var_s += s0_f * (1.0 + p0_f / pin_f)
+                   + (s0_f * s0_f * mt_f * mt_f) / (nin_d * vt_f);
+        }
+        double var_fish = (s_tot_f > 0.0)
+            ? (a_full / kd) * (a_full / kd) * (var_s / (s_tot_f * s_tot_f))
+            : 1.0;
+        double se_j = std::sqrt(std::max(var_jack, var_fish));
+        constexpr double T_95_15 = 1.753050355692555;
+        out.has_jack = true;
+        out.ani_jack = a_full;
+        out.se_jack = se_j;
+        out.ani_jack_lo = std::clamp(a_full - T_95_15 * se_j, 0.5, 1.0);
+        out.ani_jack_hi = std::min(1.0, a_full + T_95_15 * se_j);
     }
     return out;
+}
+
+// Combine OOA raw + DTP jackknife using error rate eps and its delta-method log-scale uncertainties
+// (se_theta_lo, se_theta_hi where theta = -log(1 - eps)). Guarantees non-degenerate intervals
+// whenever eps <= 1 - ani_raw_lo and se_theta_lo > 0.
+inline AniDual finalize_ani_dual(const AniOoaRaw& raw, const AniJack& jack,
+                                 double eps_eff, double se_theta_lo, double se_theta_hi,
+                                 double z = 1.6448536269514722) noexcept {
+    AniDual out;
+    const double eps = std::clamp(eps_eff, 0.0, MAX_DNA_ERR_RATE);
+    const double theta = -std::log1p(-eps);
+    const double stl = std::max(0.0, se_theta_lo);
+    const double sth = std::max(0.0, se_theta_hi);
+
+    out.ani_ooa_raw = raw.ani_raw;
+    out.ani_ooa_raw_lo = raw.ani_raw_lo;
+    out.ani_ooa_raw_hi = raw.ani_raw_hi;
+    if (raw.p_hat > 0.0) {
+        const double log_a_unclamped = std::log(std::max(1e-6, raw.ani_raw)) + theta;
+        // Physical constraint theta = -log(1 - eps) >= 0: error uncertainty cannot push eps_lo below 0
+        // (otherwise a wide microbial SE at theta_hat = 0 assumes negative sequencing error and drops ani_ooa_lo below ani_raw_lo).
+        const double stl_eff = std::min(stl, theta / std::max(1e-6, z));
+        const double se_lo_tot = std::sqrt(raw.se_log_lo * raw.se_log_lo + stl_eff * stl_eff);
+        const double se_hi_tot = std::sqrt(raw.se_log_hi * raw.se_log_hi + sth * sth);
+        out.ani_ooa = std::clamp(std::exp(log_a_unclamped), 0.5, 1.0);
+        out.ani_ooa_lo = std::clamp(std::exp(log_a_unclamped - z * se_lo_tot), 0.5, 1.0);
+        out.ani_ooa_hi = std::clamp(std::exp(log_a_unclamped + z * se_hi_tot), 0.5, 1.0);
+        out.ani_hi_call = std::clamp(std::exp(log_a_unclamped + z * raw.se_log_hi), 0.5, 1.0);
+        out.se_ooa = std::max(1e-4, out.ani_ooa * se_hi_tot);
+    } else {
+        out.ani_ooa = 0.5;
+        out.ani_ooa_lo = 0.5;
+        const double se_hi_tot = std::sqrt(raw.se_log_hi * raw.se_log_hi + sth * sth);
+        out.ani_ooa_hi = std::clamp(raw.ani_raw_hi * std::exp(theta + z * sth), 0.5, 1.0);
+        out.ani_hi_call = std::clamp(raw.ani_raw_hi * std::exp(theta), 0.5, 1.0);
+        out.se_ooa = std::max(1e-4, std::max((out.ani_ooa_hi - out.ani_ooa) / z, out.ani_ooa * se_hi_tot));
+    }
+    out.has_jack = jack.has_jack;
+    out.ani_jack = jack.ani_jack;
+    out.ani_jack_lo = jack.ani_jack_lo;
+    out.ani_jack_hi = jack.ani_jack_hi;
+    out.se_jack = jack.se_jack;
+
+    const double ooa_hi_c = out.ani_hi_call;
+    if (out.has_jack && (out.ani_jack_hi < ooa_hi_c || out.ani_jack_lo > ooa_hi_c)) {
+        // Exact projection of ani_ooa onto [ani_jack_lo, ani_jack_hi]: keeps out.ani inside the
+        // jackknife interval so noisy low-depth med=1 estimates never drag a 0.99+ OOA match below
+        // cutoff when ani_jack_hi >= cutoff still supports species rank.
+        out.ani = std::clamp(out.ani_ooa, out.ani_jack_lo, out.ani_jack_hi);
+        out.ani_lo = out.ani_jack_lo;
+        out.ani_hi = out.ani_jack_hi;
+        out.ani_lo_call = (out.ani_jack_lo > ooa_hi_c) ? out.ani_jack_lo : out.ani_ooa_lo;
+        out.ani_hi_call = out.ani_jack_hi;
+        out.se = std::max(1e-4, out.se_jack);
+    } else {
+        out.ani = out.ani_ooa;
+        out.ani_lo = out.ani_ooa_lo;
+        out.ani_hi = out.ani_ooa_hi;
+        out.ani_lo_call = out.ani_ooa_lo;
+        out.se = std::max(1e-4, (out.ani_hi_call - out.ani) / z);
+    }
+    return out;
+}
+
+inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
+                                 uint64_t sum_yy16, uint64_t sum_ye16, uint64_t sum_ee16,
+                                 uint64_t n_frags, double dup_factor,
+                                 double fallback_n, double fallback_e, double fallback_chains,
+                                 const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
+                                 double eps_eff, int k_mer, double z = 1.6448536269514722,
+                                 double tail_alpha = 0.01, uint64_t sum_nd = 0) {
+    AniOoaRaw raw = estimate_ani_ooa_raw(sum_y4, sum_e4, sum_yy16, sum_ye16, sum_ee16,
+                                         n_frags, dup_factor, fallback_n, fallback_e, fallback_chains,
+                                         k_mer, z, sum_nd);
+    AniJack jack = estimate_ani_jack(sk_hits, sk_blk, sk_size, eps_eff, k_mer, tail_alpha);
+    return finalize_ani_dual(raw, jack, eps_eff, 0.0, 0.0, z);
 }
 
 struct AniEstimate {

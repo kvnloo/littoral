@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(littoral VERSION 0.3.1 LANGUAGES CXX)
+project(littoral VERSION 0.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,7 +23,7 @@ endif()
 
 add_executable(littoral src/littoral/_native/main.cpp)
 target_include_directories(littoral PRIVATE src/littoral/_native)
-target_compile_options(littoral PRIVATE -O3 -Wall -Wextra -Werror)
+target_compile_options(littoral PRIVATE -O3 -ffp-contract=off -Wall -Wextra -Werror)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(littoral PRIVATE -fPIE)
     target_link_options(littoral PRIVATE -pie)

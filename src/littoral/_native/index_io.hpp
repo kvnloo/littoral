@@ -1,4 +1,24 @@
 #pragma once
+#include <string_view>
+#ifndef LITTORAL_MAX_MAIN_KEYS
+#define LITTORAL_MAX_MAIN_KEYS (static_cast<uint64_t>(UINT32_MAX) - 1ULL)
+#endif
+#ifndef LITTORAL_MAX_OVERFLOW_ENTRIES
+#define LITTORAL_MAX_OVERFLOW_ENTRIES ((1ULL << 40) - 1ULL)
+#endif
+#ifndef LITTORAL_MAX_OVERFLOW_COUNT
+#define LITTORAL_MAX_OVERFLOW_COUNT ((1ULL << 23) - 1ULL)
+#endif
+#ifndef LITTORAL_MAX_SKETCH_HASHES
+#define LITTORAL_MAX_SKETCH_HASHES (static_cast<uint64_t>(UINT32_MAX))
+#endif
+#ifndef LITTORAL_MAX_AMR_KEYS
+#define LITTORAL_MAX_AMR_KEYS (static_cast<uint64_t>(UINT32_MAX) - 1ULL)
+#endif
+#ifndef LITTORAL_MAX_ENTITIES
+#define LITTORAL_MAX_ENTITIES (static_cast<uint64_t>(0xFFFFFU))
+#endif
+
 // LITTORAL: streaming 64-shard index builder & safe mmap index reader.
 // Apache-2.0.
 
@@ -120,6 +140,18 @@ public:
             err = "incompatible index format/parameters";
             close();
             return false;
+        }
+        if (hdr.n_keys > LITTORAL_MAX_MAIN_KEYS || hdr.n_amr_keys > LITTORAL_MAX_AMR_KEYS ||
+            hdr.n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES || hdr.n_amr_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
+            hdr.total_sketch_hashes > LITTORAL_MAX_SKETCH_HASHES ||
+            hdr.n_genomes > LITTORAL_MAX_ENTITIES || hdr.n_amr > LITTORAL_MAX_ENTITIES) {
+            err = "index header counts exceed format addressing limits";
+            close();
+            return false;
+        }
+        {
+            std::string_view msv(reinterpret_cast<const char*>(base_ + prefix_bytes), static_cast<size_t>(meta_len));
+            canonical_contigs = (msv.find("\"canonical_contigs\":true") != std::string_view::npos);
         }
         if (hdr.total_file_bytes != static_cast<uint64_t>(size_)) {
             err = "index file size mismatch";
@@ -262,6 +294,7 @@ public:
     }
 
     IndexHeaderDisk hdr{};
+    bool canonical_contigs = false;
     const GenomeDisk* genomes = nullptr;
     const SpeciesDisk* species = nullptr;
     const TaxonDisk* taxa = nullptr;
@@ -377,6 +410,66 @@ struct ManifestRow {
 
 } // namespace detail
 
+inline char norm_acgtn(unsigned char c) noexcept {
+    switch (c) {
+        case 'A': case 'a': return 'A';
+        case 'T': case 't': return 'T';
+        case 'C': case 'c': return 'C';
+        case 'G': case 'g': return 'G';
+        default: return 'N';
+    }
+}
+inline char rc_acgtn(unsigned char c) noexcept {
+    switch (c) {
+        case 'A': case 'a': return 'T';
+        case 'T': case 't': return 'A';
+        case 'C': case 'c': return 'G';
+        case 'G': case 'g': return 'C';
+        default: return 'N';
+    }
+}
+// Canonicalize contig in place to min(seq, revcomp(seq)) under (FNV-1a-64 hash, lexicographic bytes).
+// Preserves SYN_BASE_LUT behavior (A/a<->T/t, C/c<->G/g, all non-ACGT -> 'N' = 4; immune to IUPAC RC convention); exact involution.
+inline uint64_t canonicalize_contig_inplace(std::string& s) noexcept {
+    const size_t n = s.size();
+    uint64_t hf = 14695981039346656037ULL;
+    uint64_t hr = 14695981039346656037ULL;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char cf = static_cast<unsigned char>(norm_acgtn(static_cast<unsigned char>(s[i])));
+        s[i] = static_cast<char>(cf);
+        hf ^= cf;
+        hf *= 1099511628211ULL;
+    }
+    for (size_t i = n; i-- > 0;) {
+        const unsigned char cr = static_cast<unsigned char>(rc_acgtn(static_cast<unsigned char>(s[i])));
+        hr ^= cr;
+        hr *= 1099511628211ULL;
+    }
+    bool take_rc = (hr < hf);
+    if (hr == hf) {
+        for (size_t i = 0; i < n; ++i) {
+            const unsigned char cf = static_cast<unsigned char>(s[i]);
+            const unsigned char cr = static_cast<unsigned char>(rc_acgtn(static_cast<unsigned char>(s[n - 1 - i])));
+            if (cr != cf) { take_rc = (cr < cf); break; }
+        }
+    }
+    if (take_rc) {
+        for (size_t i = 0, j = n; i < j; ++i) {
+            --j;
+            if (i == j) {
+                s[i] = rc_acgtn(static_cast<unsigned char>(s[i]));
+            } else {
+                const char ci = rc_acgtn(static_cast<unsigned char>(s[i]));
+                const char cj = rc_acgtn(static_cast<unsigned char>(s[j]));
+                s[i] = cj;
+                s[j] = ci;
+            }
+        }
+        return hr;
+    }
+    return hf;
+}
+
 inline int build_index(const BuildConfig& cfg) {
     {
         std::string op_clean = cfg.out_path;
@@ -419,6 +512,8 @@ inline int build_index(const BuildConfig& cfg) {
             std::cerr << "error: taxonomy.tsv missing required columns\n";
             return lit::EXIT_INPUT_ERR;
         }
+        struct RawTax { uint64_t tid; uint64_t pid; uint8_t rank_code; std::string name; };
+        std::vector<RawTax> raw_taxa;
         size_t it = cmap["taxid"], ip = cmap["parent_taxid"], ir = cmap["rank"], in = cmap["name"];
         while (lr.getline(line, err)) {
             if (line.empty()) continue;
@@ -426,23 +521,30 @@ inline int build_index(const BuildConfig& cfg) {
             if (cols.size() <= std::max({it, ip, ir, in})) continue;
             uint64_t tid = 0, pid = 0;
             if (!detail::parse_u64(cols[it], tid) || !detail::parse_u64(cols[ip], pid)) continue;
-            TaxonDisk td{};
-            td.taxid = tid;
-            td.parent_taxid = pid;
-            td.rank_code = rank_to_code(cols[ir]);
-            auto [off, len] = spool.add(cols[in]);
-            td.name_str_off = off;
-            td.name_str_len = len;
-            taxa.push_back(td);
-            tax_names[tid] = cols[in];
+            raw_taxa.push_back({tid, pid, rank_to_code(cols[ir]), cols[in]});
         }
         if (!lr.ok()) {
             std::cerr << "error reading taxonomy: " << err << "\n";
             return lit::EXIT_INPUT_ERR;
         }
-        std::sort(taxa.begin(), taxa.end(), [](const TaxonDisk& a, const TaxonDisk& b) {
-            return a.taxid < b.taxid;
+        std::sort(raw_taxa.begin(), raw_taxa.end(), [](const RawTax& a, const RawTax& b) {
+            if (a.tid != b.tid) return a.tid < b.tid;
+            if (a.pid != b.pid) return a.pid < b.pid;
+            if (a.rank_code != b.rank_code) return a.rank_code < b.rank_code;
+            return a.name < b.name;
         });
+        taxa.reserve(raw_taxa.size());
+        for (const auto& rt : raw_taxa) {
+            TaxonDisk td{};
+            td.taxid = rt.tid;
+            td.parent_taxid = rt.pid;
+            td.rank_code = rt.rank_code;
+            auto [off, len] = spool.add(rt.name);
+            td.name_str_off = off;
+            td.name_str_len = len;
+            taxa.push_back(td);
+            tax_names[rt.tid] = rt.name;
+        }
     }
 
     // 2. Load genomes.tsv manifest
@@ -503,9 +605,21 @@ inline int build_index(const BuildConfig& cfg) {
             std::cerr << "error: manifest has 0 genomes\n";
             return lit::EXIT_INPUT_ERR;
         }
+        if (static_cast<uint64_t>(rows.size()) > LITTORAL_MAX_ENTITIES) {
+            std::cerr << "error: manifest genome count (" << rows.size() << ") exceeds format limit (" << LITTORAL_MAX_ENTITIES << ")\n";
+            return lit::EXIT_INPUT_ERR;
+        }
         std::sort(rows.begin(), rows.end(), [](const detail::ManifestRow& a, const detail::ManifestRow& b) {
-            return a.genome_id < b.genome_id;
+            if (a.genome_id != b.genome_id) return a.genome_id < b.genome_id;
+            if (a.taxid != b.taxid) return a.taxid < b.taxid;
+            return a.path < b.path;
         });
+        for (size_t ri = 1; ri < rows.size(); ++ri) {
+            if (rows[ri].genome_id == rows[ri - 1].genome_id) {
+                std::cerr << "error: duplicate genome_id in manifest: " << rows[ri].genome_id << "\n";
+                return lit::EXIT_INPUT_ERR;
+            }
+        }
     }
 
     // Build species table dynamically from manifest.
@@ -887,8 +1001,29 @@ inline int build_index(const BuildConfig& cfg) {
             uint64_t virt_off = 0;
             auto& bmask = idx_bins[g];
 
-            lit::SeqRecord rec;
-            while (sr.next(rec, err)) {
+            struct CanonContig { uint64_t hash; std::string seq; };
+            std::vector<CanonContig> contigs;
+            {
+                lit::SeqRecord rec;
+                while (sr.next(rec, err)) {
+                    if (__atomic_load_n(&gen_err, __ATOMIC_RELAXED)) break;
+                    uint64_t ch = canonicalize_contig_inplace(rec.seq);
+                    contigs.push_back({ch, std::move(rec.seq)});
+                }
+            }
+            if (!sr.ok()) {
+                std::lock_guard<std::mutex> lk(gerr_mtx);
+                gen_err_msg = err;
+                __atomic_store_n(&gen_err, 1, __ATOMIC_RELAXED);
+                continue;
+            }
+            if (__atomic_load_n(&gen_err, __ATOMIC_RELAXED)) continue;
+            std::sort(contigs.begin(), contigs.end(), [](const CanonContig& a, const CanonContig& b) {
+                if (a.seq.size() != b.seq.size()) return a.seq.size() < b.seq.size();
+                if (a.hash != b.hash) return a.hash < b.hash;
+                return a.seq < b.seq;
+            });
+            for (const auto& rec : contigs) {
                 if (__atomic_load_n(&gen_err, __ATOMIC_RELAXED)) break;
                 const size_t clen = rec.seq.size();
                 if (clen >= static_cast<size_t>(K_MER)) {
@@ -1011,6 +1146,7 @@ inline int build_index(const BuildConfig& cfg) {
                     f_start = i + 1;
                 }
             }
+            (void)canonicalize_contig_inplace(rec.seq);
             raw_amr.push_back({std::move(gid), std::move(sym), std::move(rec.seq)});
         }
         if (!sr.ok()) {
@@ -1018,8 +1154,15 @@ inline int build_index(const BuildConfig& cfg) {
             std::cerr << "error reading AMR: " << err << "\n";
             return lit::EXIT_INPUT_ERR;
         }
+        if (static_cast<uint64_t>(raw_amr.size()) > LITTORAL_MAX_ENTITIES) {
+            cleanup_tmps();
+            std::cerr << "error: AMR record count (" << raw_amr.size() << ") exceeds format limit (" << LITTORAL_MAX_ENTITIES << ")\n";
+            return lit::EXIT_INPUT_ERR;
+        }
         std::sort(raw_amr.begin(), raw_amr.end(), [](const RawAmr& a, const RawAmr& b) {
-            return a.id < b.id;
+            if (a.id != b.id) return a.id < b.id;
+            if (a.seq.size() != b.seq.size()) return a.seq.size() < b.seq.size();
+            return a.seq < b.seq;
         });
         amr_genes.resize(raw_amr.size());
         std::vector<std::pair<uint64_t, uint64_t>> amr_recs;
@@ -1086,6 +1229,18 @@ inline int build_index(const BuildConfig& cfg) {
             if (!kept.empty() && kept.size() <= MAX_AMR_POSTINGS) {
                 uint32_t pre = static_cast<uint32_t>(k50 >> 32);
                 uint32_t suf = static_cast<uint32_t>(k50 & 0xFFFFFFFFULL);
+                if (static_cast<uint64_t>(amr_key_suf.size()) >= LITTORAL_MAX_AMR_KEYS) {
+                    cleanup_tmps();
+                    std::cerr << "error: AMR key count exceeds 32-bit bucket directory limit (" << LITTORAL_MAX_AMR_KEYS << ")\n";
+                    return lit::EXIT_INPUT_ERR;
+                }
+                if (kept.size() > 1 && (static_cast<uint64_t>(kept.size()) > LITTORAL_MAX_OVERFLOW_COUNT ||
+                    static_cast<uint64_t>(amr_overflow.size()) > LITTORAL_MAX_OVERFLOW_ENTRIES ||
+                    LITTORAL_MAX_OVERFLOW_ENTRIES - static_cast<uint64_t>(amr_overflow.size()) < static_cast<uint64_t>(kept.size()))) {
+                    cleanup_tmps();
+                    std::cerr << "error: AMR overflow postings exceed format limit (" << LITTORAL_MAX_OVERFLOW_ENTRIES << ")\n";
+                    return lit::EXIT_INPUT_ERR;
+                }
                 amr_prefix[pre + 1] += 1;
                 amr_key_suf.push_back(suf);
                 if (kept.size() == 1) {
@@ -1217,6 +1372,21 @@ inline int build_index(const BuildConfig& cfg) {
                 }
             }
             if (!kept.empty()) {
+                if (n_keys >= LITTORAL_MAX_MAIN_KEYS) {
+                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+                    cleanup_tmps();
+                    std::cerr << "error: index key count exceeds FORMAT_VERSION 2 32-bit bucket directory limit ("
+                              << LITTORAL_MAX_MAIN_KEYS << " unique target+decoy keys); reduce reference set size or wait for 64-bit directory format\n";
+                    return lit::EXIT_INPUT_ERR;
+                }
+                if (kept.size() > 1 && (static_cast<uint64_t>(kept.size()) > LITTORAL_MAX_OVERFLOW_COUNT ||
+                    n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
+                    LITTORAL_MAX_OVERFLOW_ENTRIES - n_overflow < static_cast<uint64_t>(kept.size()))) {
+                    std::fclose(f_ks); std::fclose(f_vl); std::fclose(f_ov);
+                    cleanup_tmps();
+                    std::cerr << "error: index overflow postings exceed format limit (" << LITTORAL_MAX_OVERFLOW_ENTRIES << ")\n";
+                    return lit::EXIT_INPUT_ERR;
+                }
                 uint32_t pre = static_cast<uint32_t>(k54 >> 32);
                 uint32_t suf = static_cast<uint32_t>(k54 & 0xFFFFFFFFULL);
                 prefix[pre + 1] += 1;
@@ -1275,6 +1445,12 @@ inline int build_index(const BuildConfig& cfg) {
         auto& v = g_sketches[g];
         std::sort(v.begin(), v.end());
         v.erase(std::unique(v.begin(), v.end()), v.end());
+        if (static_cast<uint64_t>(flat_sketches.size()) > LITTORAL_MAX_SKETCH_HASHES ||
+            LITTORAL_MAX_SKETCH_HASHES - static_cast<uint64_t>(flat_sketches.size()) < static_cast<uint64_t>(v.size())) {
+            cleanup_tmps();
+            std::cerr << "error: total containment sketch hashes exceed 32-bit offset limit (" << LITTORAL_MAX_SKETCH_HASHES << ")\n";
+            return lit::EXIT_INPUT_ERR;
+        }
         genomes[g].sketch_offset = static_cast<uint32_t>(flat_sketches.size());
         genomes[g].sketch_size = static_cast<uint32_t>(v.size());
         flat_sketches.insert(flat_sketches.end(), v.begin(), v.end());
@@ -1295,6 +1471,7 @@ inline int build_index(const BuildConfig& cfg) {
         + ",\"n_keys\":" + std::to_string(n_keys)
         + ",\"n_overflow\":" + std::to_string(n_overflow)
         + ",\"host_fpr\":" + std::to_string(host_fpr)
+        + ",\"canonical_contigs\":true"
         + "}\n";
 
     for (size_t si = 0; si < species.size(); ++si) {

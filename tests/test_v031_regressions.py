@@ -162,7 +162,8 @@ def test_lso_sister_species_no_single_seed_sketch_inflation(tmp_path: Path):
     called = int(rows[0][2])
     ani = float(rows[0][10])
     assert called == 0, f"Unindexed mosaic ~92.8%-ANI sister falsely called at species rank (ani={ani:.5f})"
-    assert ani < 0.946, f"Sister ANI inflated near 0.95 boundary (ani={ani:.5f})"
+    # v0.3.2 F1 projects ani_ooa onto [ani_jack_lo, ani_jack_hi] (0.94436 -> 0.94836), still strictly < 0.95 (v0.3.0 & R5-undone trip called == 1).
+    assert ani < 0.95, f"Sister ANI inflated at/above 0.95 boundary (ani={ani:.5f})"
     gen_rows = [l.split("\t") for l in (od / "taxonomy.tsv").read_text().splitlines()[1:] if l.split("\t")[0] == "genus" and l.split("\t")[3] == "1"]
     assert len(gen_rows) == 1, f"Expected genus-level ascent, got {gen_rows}"
 

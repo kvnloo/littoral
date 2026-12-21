@@ -581,7 +581,9 @@ struct ThreadScratch {
     // Per-thread exact scalar counters (associative uint64_t).
     uint64_t n_reads_input = 0, n_bases_input = 0, n_reads_host = 0, n_reads_lc = 0;
     uint64_t n_reads_micro = 0, n_reads_uncls = 0;
-    uint64_t host_sum_h = 0, host_sum_n = 0, host_fast_cnt = 0, global_qerr_cnt = 0;
+    uint64_t global_qerr_fp = 0, global_qerr_cnt = 0;
+    uint64_t host_ooa_n = 0, host_ooa_y4 = 0, host_ooa_e4 = 0, host_ooa_nd = 0;
+    uint64_t host_ooa_yy16 = 0, host_ooa_ye16 = 0, host_ooa_ee16 = 0;
     // Lazy sparse per-genome / per-species exact uint64_t accumulators.
     std::vector<uint32_t> g_sum_idx;
     std::vector<std::pair<uint32_t, GSum>> g_sums;
@@ -673,17 +675,23 @@ inline uint64_t sig_hash(uint32_t ref_start_q, uint32_t ref_span_q) noexcept {
     return lit::splitmix64((static_cast<uint64_t>(ref_start_q) << 24) ^ static_cast<uint64_t>(ref_span_q));
 }
 
-inline void accumulate_qual(std::string_view qual, const double* phred_lut,
-                            double& sum_err, uint32_t& n_q) noexcept {
-    if (qual.empty()) return;
+// Exact per-syncmer k-mer survival probability prod_{u=0}^{K-1}(1 - q[pos+u]) accumulated in
+// exact associative uint64_t fixed-point (1e6 scale), bit-identical under RC, permutation, and threads.
+inline void accumulate_syncmer_qsurv(std::string_view qual, const std::vector<Syncmer>& syncs,
+                                     const uint64_t* neg_log1mp_fp,
+                                     uint64_t& sum_psurv_fp, uint32_t& n_q) noexcept {
+    if (qual.empty() || syncs.empty()) return;
     const size_t n = qual.size();
     const unsigned char* p = reinterpret_cast<const unsigned char*>(qual.data());
-    double se = 0.0;
-    for (size_t i = 0; i < n; ++i) {
-        se += phred_lut[p[i]];
+    for (const auto& sm : syncs) {
+        if (static_cast<size_t>(sm.pos) + static_cast<size_t>(K_MER) > n) continue;
+        uint64_t neg_log_s = 0ULL;
+        const unsigned char* w = p + sm.pos;
+        for (int u = 0; u < K_MER; ++u) neg_log_s += neg_log1mp_fp[w[u]];
+        const double ps = (neg_log_s >= 30000000000ULL) ? 0.0 : std::exp(-static_cast<double>(neg_log_s) * 1e-9);
+        sum_psurv_fp += static_cast<uint64_t>(std::llround(std::clamp(ps, 0.0, 1.0) * 1e6));
+        ++n_q;
     }
-    sum_err += se;
-    n_q += static_cast<uint32_t>(n);
 }
 
 inline std::string fmt_f(double x, int prec, uint64_t& nan_c, uint64_t& inf_c) {
@@ -793,6 +801,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
         std::cerr << "error: " << err << "\n";
         return lit::EXIT_INPUT_ERR;
     }
+    if (!idx.canonical_contigs) {
+        std::cerr << "warning: index was built without canonical contig orientation/ordering (pre-0.3.2); "
+                     "results remain readable but may vary slightly with reference strand or contig order — rebuild for byte-exact invariance\n";
+    }
 
     // 3. Open input FASTQ/FASTA reader(s).
     lit::SeqReader sr1, sr2;
@@ -818,10 +830,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
         ani_thresh_raw[g] = idx.genomes[g].ani_sketch_thresh;
     }
 
-    double phred_lut[256];
+    uint64_t neg_log1mp_fp[256];
     for (int i = 0; i < 256; ++i) {
         int q = std::clamp(i - 33, 0, 93);
-        phred_lut[i] = std::pow(10.0, -static_cast<double>(q) / 10.0);
+        double pq = std::clamp(std::pow(10.0, -static_cast<double>(q) / 10.0), 0.0, MAX_DNA_ERR_RATE);
+        neg_log1mp_fp[i] = static_cast<uint64_t>(std::llround(-std::log1p(-pq) * 1e9));
     }
 
     // Per-genome accumulators (bitsets lazily allocated on first hit).
@@ -861,8 +874,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
     uint64_t n_reads_lc = 0;
     uint64_t n_reads_micro = 0;
     uint64_t n_reads_uncls = 0;
-    uint64_t host_sum_h = 0, host_sum_n = 0, host_fast_cnt = 0;
-    double global_qerr_sum = 0.0;
+    uint64_t host_ooa_n = 0, host_ooa_y4 = 0, host_ooa_e4 = 0, host_ooa_nd = 0;
+    uint64_t host_ooa_yy16 = 0, host_ooa_ye16 = 0, host_ooa_ee16 = 0;
+    uint64_t global_qerr_fp = 0;
     uint64_t global_qerr_cnt = 0;
 
     // Optional streaming temp outputs for --emit-unclassified and --emit-reads.
@@ -997,7 +1011,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
         if (is_pe) sync_a2.recs.reserve(batch_cap);
     }
 
-    std::vector<double> slot_qerr(batch_cap, 0.0);
     std::vector<pdetail::EmitInfo> slot_emit;
     if (need_emit) slot_emit.resize(batch_cap);
     std::vector<pdetail::ThreadScratch> tscratch(static_cast<size_t>(nworkers));
@@ -1019,6 +1032,119 @@ inline int profile_reads(const ProfileConfig& cfg) {
     const double host_p0 = std::clamp(host_fpr, 1e-6, 0.20);
     const double host_min_frac = std::max(0.05, 5.0 * host_p0);
     const double host_p0_slow = std::max(host_fpr, 0.002);
+    // Exact minimal hit count m >= 2 passing the combined host gate (fast or slow) for n syncmers.
+    auto host_gate_m = [&](uint32_t n) noexcept -> uint32_t {
+        uint32_t m = 2U;
+        while (m < n) {
+            double frac = static_cast<double>(m) / static_cast<double>(n);
+            if ((frac >= host_min_frac && log_binom_sf(m, n, host_p0) < -11.5129) ||
+                log_binom_sf(m, n, host_p0_slow) < -6.9078) break;
+            ++m;
+        }
+        return m;
+    };
+    // RC-symmetric and mate-swap-symmetric Strong-Markov out-of-anchor (OOA) survival on host reads:
+    // conditioned on the stopping event {total host hits >= m_req}, every disjoint syncmer strictly
+    // beyond the m_req-th hit is unconditionally Bernoulli(p_obs), unbiased for fast-path reads
+    // (slow-path reads failing frac >= host_min_frac are excluded; see CLAIM.md for 13% error shift).
+    auto accum_host_ooa = [&](pdetail::ThreadScratch& ts, size_t k, uint32_t hh_k, uint32_t he_k) noexcept {
+        if (hh_k < 2U || he_k < 3U) return;
+        const uint32_t m_req = host_gate_m(he_k);
+        if (hh_k < m_req) return;
+        auto scan_pair = [&](const std::vector<Syncmer>& sa, const std::vector<uint8_t>& ha,
+                             const std::vector<Syncmer>* sb, const std::vector<uint8_t>* hb,
+                             bool rev, uint64_t& y_out, uint64_t& e_out) noexcept {
+            uint32_t seen = 0;
+            bool active = false;
+            int64_t last_p = 0;
+            uint64_t trig_h[16];
+            uint32_t n_trig = 0;
+            bool crossed_to_b = false;
+            const size_t na = sa.size();
+            for (size_t i = 0; i < na; ++i) {
+                size_t idx_a = rev ? (na - 1 - i) : i;
+                int64_t p = static_cast<int64_t>(sa[idx_a].pos);
+                uint8_t hit = (idx_a < ha.size()) ? ha[idx_a] : 0U;
+                if (!active) {
+                    if (hit) {
+                        if (n_trig < 16U) trig_h[n_trig++] = sa[idx_a].hash;
+                        if (++seen == m_req) {
+                            active = true;
+                            last_p = p;
+                        }
+                    }
+                } else {
+                    int64_t gap = rev ? (last_p - p) : (p - last_p);
+                    if (gap >= K_MER) {
+                        ++e_out;
+                        y_out += hit;
+                        last_p = p;
+                    }
+                }
+            }
+            if (sb && hb && !sb->empty()) {
+                crossed_to_b = active;
+                int64_t last_b = rev ? 1000000000000LL : -1000000LL;
+                const size_t nb = sb->size();
+                for (size_t i = 0; i < nb; ++i) {
+                    size_t idx_b = rev ? (nb - 1 - i) : i;
+                    int64_t p = static_cast<int64_t>((*sb)[idx_b].pos);
+                    uint8_t hit = (idx_b < hb->size()) ? (*hb)[idx_b] : 0U;
+                    if (!active) {
+                        if (hit) {
+                            if (++seen == m_req) {
+                                active = true;
+                                last_b = p;
+                            }
+                        }
+                    } else {
+                        if (crossed_to_b) {
+                            // Guard short overlapping PE inserts: skip syncmers sharing a hash with A's trigger hits.
+                            uint64_t hval = (*sb)[idx_b].hash;
+                            bool shared = false;
+                            for (uint32_t t = 0; t < n_trig; ++t) {
+                                if (trig_h[t] == hval) { shared = true; break; }
+                            }
+                            if (shared) continue;
+                        }
+                        int64_t gap = rev ? (last_b - p) : (p - last_b);
+                        if (gap >= K_MER) {
+                            ++e_out;
+                            y_out += hit;
+                            last_b = p;
+                        }
+                    }
+                }
+            }
+        };
+        uint64_t y4 = 0, e4 = 0;
+        if (!is_pe) {
+            uint64_t y2 = 0, e2 = 0;
+            scan_pair(ts.s1[k], ts.h1[k], nullptr, nullptr, false, y2, e2);
+            scan_pair(ts.s1[k], ts.h1[k], nullptr, nullptr, true,  y2, e2);
+            y4 = 2ULL * y2;
+            e4 = 2ULL * e2;
+        } else {
+            scan_pair(ts.s1[k], ts.h1[k], &ts.s2[k], &ts.h2[k], false, y4, e4);
+            scan_pair(ts.s1[k], ts.h1[k], &ts.s2[k], &ts.h2[k], true,  y4, e4);
+            scan_pair(ts.s2[k], ts.h2[k], &ts.s1[k], &ts.h1[k], false, y4, e4);
+            scan_pair(ts.s2[k], ts.h2[k], &ts.s1[k], &ts.h1[k], true,  y4, e4);
+        }
+        if (e4 > 0ULL) {
+            if (e4 > 4096ULL) {
+                y4 = (y4 * 4096ULL) / e4;
+                e4 = 4096ULL;
+            }
+            if (y4 > e4) y4 = e4;
+            ts.host_ooa_n += 1ULL;
+            ts.host_ooa_y4 += y4;
+            ts.host_ooa_e4 += e4;
+            ts.host_ooa_nd += (e4 + 2ULL) / 4ULL;
+            ts.host_ooa_yy16 += y4 * y4;
+            ts.host_ooa_ye16 += y4 * e4;
+            ts.host_ooa_ee16 += e4 * e4;
+        }
+    };
     std::vector<uint32_t> tmp_id_map;
     pdetail::EcKey amr_eck;
 
@@ -1154,7 +1280,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     frag_bp[k] = fb;
                     ts.n_reads_input += 1;
                     ts.n_bases_input += fb;
-                    slot_qerr[i] = 0.0;
 
                     rlen1[k] = seq1.size(); rlen2[k] = is_pe ? seq2.size() : 0;
                     bool lc1 = analyze_and_extract_syncmers(seq1.data(), seq1.size(), ts.s1[k]);
@@ -1165,15 +1290,14 @@ inline int profile_reads(const ProfileConfig& cfg) {
                         if (need_emit) slot_emit[i] = {static_cast<uint8_t>(pdetail::FC_LOW_COMPLEX), 0, 0};
                         continue;
                     }
-                    double sq = 0.0;
-                    uint32_t nq = 0;
-                    if (!lc1) pdetail::accumulate_qual(a1.qual_sv(i), phred_lut, sq, nq);
-                    if (is_pe && !lc2) pdetail::accumulate_qual(pa2->qual_sv(i), phred_lut, sq, nq);
-                    slot_qerr[i] = sq;
+                    uint64_t sq_fp = 0ULL;
+                    uint32_t nq = 0U;
+                    if (!lc1) pdetail::accumulate_syncmer_qsurv(a1.qual_sv(i), ts.s1[k], neg_log1mp_fp, sq_fp, nq);
+                    if (is_pe && !lc2) pdetail::accumulate_syncmer_qsurv(pa2->qual_sv(i), ts.s2[k], neg_log1mp_fp, sq_fp, nq);
+                    ts.global_qerr_fp += sq_fp;
                     ts.global_qerr_cnt += nq;
                     frag_nq[k] = nq;
-                    double clamped_q = (nq > 0) ? ((sq < 0.0) ? 0.0 : (sq > static_cast<double>(nq) ? static_cast<double>(nq) : sq)) : 0.0;
-                    frag_qfp[k] = static_cast<uint64_t>(std::llround(clamped_q * 1e6));
+                    frag_qfp[k] = sq_fp;
 
                     alive[k] = 1;
                     if (!lc1 && seq1.size() >= static_cast<size_t>(K_MER)) {
@@ -1239,9 +1363,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                         double frac = static_cast<double>(hh[k]) / static_cast<double>(he[k]);
                         if (frac >= host_min_frac && log_binom_sf(hh[k], he[k], host_p0) < -11.5129) {
                             ts.n_reads_host += 1;
-                            ts.host_sum_h += hh[k];
-                            ts.host_sum_n += he[k];
-                            ts.host_fast_cnt += 1;
+                            accum_host_ooa(ts, k, hh[k], he[k]);
                             if (need_emit) slot_emit[i0 + k] = {static_cast<uint8_t>(pdetail::FC_HOST), 0, 0};
                             alive[k] = 0;
                             continue;
@@ -1526,6 +1648,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                         ts.n_reads_micro += 1;
                     } else if (has_host && hh[k] >= 1 && he[k] > 0 && (host_llr(hh[k], he[k], host_fpr, 0.25) > 2.0 || (hh[k] >= 2 && log_binom_sf(hh[k], he[k], host_p0_slow) < -6.9078))) {
                         ts.n_reads_host += 1;
+                        // Fast-path host hits only for OOA error-rate estimation (excludes slow-path reads failing frac >= host_min_frac).
                         if (need_emit) slot_emit[i0 + k] = {static_cast<uint8_t>(pdetail::FC_HOST), 0, 0};
                     } else {
                         ts.n_reads_uncls += 1;
@@ -1647,8 +1770,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
             if (is_pe && sync_a2.data.capacity() > MAX_KEEP_BYTES) { std::vector<char>().swap(sync_a2.data); sync_a2.data_len = 0; }
         }
 
-        // Exact canonical IEEE-754 floating-point summation of global_qerr_sum (1t == Nt == sequential).
-        for (size_t i = 0; i < got1; ++i) global_qerr_sum += slot_qerr[i];
 
         // Drain rare AMR hits and periodically flush oversized per-thread EC/event buffers.
         for (auto& ts : tscratch) {
@@ -1732,7 +1853,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
     }
     sr1.close();
     if (is_pe) sr2.close();
-    std::vector<double>().swap(slot_qerr);
     std::vector<pdetail::EmitInfo>().swap(slot_emit);
     idx.release_query_tables();
 
@@ -1782,9 +1902,14 @@ inline int profile_reads(const ProfileConfig& cfg) {
         n_reads_lc += ts.n_reads_lc;
         n_reads_micro += ts.n_reads_micro;
         n_reads_uncls += ts.n_reads_uncls;
-        host_sum_h += ts.host_sum_h;
-        host_sum_n += ts.host_sum_n;
-        host_fast_cnt += ts.host_fast_cnt;
+        host_ooa_n += ts.host_ooa_n;
+        host_ooa_y4 += ts.host_ooa_y4;
+        host_ooa_e4 += ts.host_ooa_e4;
+        host_ooa_nd += ts.host_ooa_nd;
+        host_ooa_yy16 += ts.host_ooa_yy16;
+        host_ooa_ye16 += ts.host_ooa_ye16;
+        host_ooa_ee16 += ts.host_ooa_ee16;
+        global_qerr_fp += ts.global_qerr_fp;
         global_qerr_cnt += ts.global_qerr_cnt;
 
         for (const auto& [g, gs] : ts.g_sums) {
@@ -1980,26 +2105,65 @@ inline int profile_reads(const ProfileConfig& cfg) {
         std::vector<pdetail::ShSkEv>().swap(sketch_events_sh);
     }
 
-    // Global sequencing error rate (Phred + empirical host syncmer survival).
-    double eps_qual_global = (global_qerr_cnt > 0) ? std::clamp(global_qerr_sum / static_cast<double>(global_qerr_cnt), 0.0, 0.25) : 0.005;
-    double eps_host = 0.0;
-    bool has_eps_host = (host_fast_cnt >= 200
-                      && static_cast<double>(host_fast_cnt) >= 0.01 * static_cast<double>(std::max<uint64_t>(1, n_reads_input))
-                      && host_sum_n >= 1000
-                      && static_cast<double>(host_sum_h) >= 0.15 * static_cast<double>(host_sum_n));
-    if (has_eps_host) {
-        double p_h = estimate_p_surv_truncated(static_cast<double>(host_sum_h),
-                                               static_cast<double>(host_sum_n),
-                                               static_cast<double>(host_fast_cnt));
-        eps_host = std::clamp(1.0 - std::pow(std::max(1e-5, p_h), 1.0 / static_cast<double>(K_MER)) / 0.998, 0.0, 0.20);
-    }
-    double eps_hat = (has_eps_host && eps_host > eps_qual_global) ? eps_host : eps_qual_global;
+    // 7b & 8. Unified data-driven sequencing error rate (Host Strong-Markov OOA + Microbial
+    //         containment-vs-OOA + physical survival upper bound) and per-genome ANI/coverage.
+    //         Phred qualities are used ONLY when neither host nor microbial containment identifies eps.
+    const double eps_qual_global = (global_qerr_cnt > 0)
+        ? std::clamp(1.0 - std::pow(std::max(1e-9, static_cast<double>(global_qerr_fp) * 1e-6 / static_cast<double>(global_qerr_cnt)),
+                                    1.0 / static_cast<double>(K_MER)),
+                     0.0, MAX_DNA_ERR_RATE)
+        : 0.005;
 
-    // 8. Per-genome ANI and unique/occupancy statistics.
+    // (A) Host Strong-Markov OOA error estimator (zero magic survival floor; null test directly against host_fpr).
+    bool has_eps_host = false;
+    double theta_host = 0.0;
+    double var_theta_host = 1.0;
+    if (has_host && host_ooa_n >= 2ULL && host_ooa_e4 > 0ULL && host_ooa_nd > 0ULL) {
+        const double sy = 0.25 * static_cast<double>(host_ooa_y4);
+        const double se = 0.25 * static_cast<double>(host_ooa_e4);
+        const double syy = 0.0625 * static_cast<double>(host_ooa_yy16);
+        const double sye = 0.0625 * static_cast<double>(host_ooa_ye16);
+        const double see = 0.0625 * static_cast<double>(host_ooa_ee16);
+        const double p_obs = std::clamp(sy / se, 0.0, 1.0);
+        const double rss = std::max(0.0, syy - 2.0 * p_obs * sye + p_obs * p_obs * see);
+        const double var_sand = (static_cast<double>(host_ooa_n) / static_cast<double>(host_ooa_n - 1ULL)) * rss / (se * se);
+        const double n_tr = static_cast<double>(host_ooa_nd);
+        const double var_bin = p_obs * (1.0 - p_obs) / n_tr;
+        const double var_p_raw = std::max(var_sand, var_bin);
+        const double n_eff = (p_obs > 0.0 && p_obs < 1.0 && var_p_raw > 0.0)
+            ? std::clamp(p_obs * (1.0 - p_obs) / var_p_raw, 1.0, n_tr)
+            : n_tr;
+        const double z_null = ANI_Z_95;
+        const double z2 = z_null * z_null;
+        const double rad = z_null * std::sqrt((p_obs * (1.0 - p_obs) + z2 / (4.0 * n_eff)) / n_eff);
+        const double p_obs_lo = (p_obs > 0.0) ? std::max(0.0, (p_obs + z2 / (2.0 * n_eff) - rad) / (1.0 + z2 / n_eff)) : 0.0;
+        const double p_obs_hi = std::min(1.0, (p_obs + z2 / (2.0 * n_eff) + rad) / (1.0 + z2 / n_eff));
+        const uint64_t y_eff_i = static_cast<uint64_t>(std::llround(p_obs * n_eff));
+        const uint64_t n_eff_i = std::max<uint64_t>(1ULL, static_cast<uint64_t>(std::llround(n_eff)));
+        // Exact null rejection directly against host_fpr: OOA survival must strictly exceed Bloom FPR.
+        if (p_obs > host_p0 && p_obs_lo > host_p0 && log_binom_sf(y_eff_i, n_eff_i, host_p0) < std::log(ALPHA_FDR)) {
+            const double p_true = std::clamp((p_obs - host_p0) / std::max(1e-9, 1.0 - host_p0), 1e-9, 1.0);
+            const double kd = static_cast<double>(K_MER);
+            theta_host = std::clamp(-std::log(p_true) / kd, 0.0, MAX_DNA_THETA);
+            // Exact Wilson-floored delta-method variance (non-degenerate even at p_obs == 1.0).
+            const double se_p_wilson = 0.5 * (p_obs_hi - p_obs_lo) / z_null;
+            const double var_p = std::max(var_p_raw, se_p_wilson * se_p_wilson);
+            const double dtheta_dp = 1.0 / (kd * std::max(1e-9, 1.0 - host_p0) * p_true);
+            // Include diploid human-vs-reference biological diversity floor (~0.001 per base vs GRCh38+CHM13).
+            // var_p already incorporates O(1/N) Cochran sandwich overdispersion (var_sand) and Wilson width.
+            constexpr double SIGMA_HOST_BIO = 0.001;
+            var_theta_host = dtheta_dp * dtheta_dp * var_p + SIGMA_HOST_BIO * SIGMA_HOST_BIO;
+            has_eps_host = std::isfinite(theta_host) && std::isfinite(var_theta_host) && var_theta_host > 0.0;
+        }
+    }
+
+    // (B) Per-genome occupancy, raw OOA, and initial DTP jackknife (single pass, zero duplicated masking).
     std::vector<AniEstimate> g_ani(ng);
-    std::vector<double> g_ani_ooa(ng, 0.5), g_ani_jack(ng, 1.0), g_se_jack(ng, 1.0);
+    std::vector<double> g_ani_ooa(ng, 0.5), g_ani_ooa_lo(ng, 0.5), g_ani_lo_call(ng, 0.5), g_ani_hi_call(ng, 0.5), g_ani_jack(ng, 1.0), g_se_jack(ng, 1.0);
+    std::vector<AniOoaRaw> g_ooa_raw(ng);
+    std::vector<AniJack> g_jack(ng);
     std::vector<BulkCovEstimate> g_bulk_cov(ng);
-    std::vector<double> g_eps(ng, eps_hat);
+    std::vector<double> g_eps(ng, eps_qual_global);
     std::vector<uint32_t> sketch_hits(idx.hdr.total_sketch_hashes, 0U);
     if (!sketch_events.empty()) {
         std::sort(sketch_events.begin(), sketch_events.end());
@@ -2011,30 +2175,25 @@ inline int profile_reads(const ProfileConfig& cfg) {
     }
     std::vector<double> g_uniq_best(ng, 0.0), g_uniq_sp(ng, 0.0), g_uniq_st(ng, 0.0);
     std::vector<uint32_t> g_obs_bins_sp(ng, 0), g_obs_bins_best(ng, 0), g_obs_bins_st(ng, 0);
-    std::vector<uint8_t> sk_mask; std::vector<uint32_t> sk_h_own; std::vector<uint8_t> sk_b_own;
-    for (uint32_t g = 0; g < ng; ++g) {
-        if (g_raw_best[g] == 0) continue;
-        sk_mask.clear();
-        g_uniq_best[g] = pdetail::lc_or_zero(g_dedup_best[g], DEDUP_WORDS);
-        g_uniq_sp[g] = pdetail::lc_or_zero(g_dedup_sp_uniq[g], DEDUP_WORDS);
-        g_uniq_st[g] = pdetail::lc_or_zero(g_dedup_st_uniq[g], DEDUP_WORDS);
-        g_obs_bins_best[g] = pdetail::pop_or_zero(g_bins_best[g], BIN_WORDS);
-        g_obs_bins_sp[g] = pdetail::pop_or_zero(g_bins_sp_uniq[g], BIN_WORDS);
-        g_obs_bins_st[g] = pdetail::pop_or_zero(g_bins_st_uniq[g], BIN_WORDS);
-        g_dedup_best[g].reset();
-        g_dedup_sp_uniq[g].reset();
-        g_dedup_st_uniq[g].reset();
-        g_bins_st_uniq[g].reset();
+    std::vector<uint32_t> g_use_sk_sz(ng, 0);
 
-        double eps_g = (g_n_qbases[g] > 0) ? std::clamp(static_cast<double>(g_sum_qerr_fp[g]) * 1e-6 / static_cast<double>(g_n_qbases[g]), 0.0, 0.25) : eps_qual_global;
-        if (has_eps_host && eps_host > eps_g) eps_g = eps_host;
-        g_eps[g] = eps_g;
+    // Single reusable outranker sketch-masking helper (zero duplicated masking loops).
+    std::vector<uint8_t> sk_mask;
+    std::vector<uint32_t> sk_h_own, sk_r_own;
+    std::vector<uint8_t> sk_b_own;
+    auto prepare_genome_sketch = [&](uint32_t g,
+                                     const uint32_t*& out_h,
+                                     const uint8_t*& out_b,
+                                     const uint32_t*& out_r,
+                                     uint32_t& out_sz) {
         const uint32_t sk_off = idx.genomes[g].sketch_offset;
         const uint32_t sk_sz = idx.genomes[g].sketch_size;
-        const uint32_t* use_sk_h = (sk_sz > 0 ? sketch_hits.data() + sk_off : nullptr);
-        const uint8_t* use_sk_b = (sk_sz > 0 ? sketch_blk.data() + sk_off : nullptr);
-        uint32_t use_sk_sz = sk_sz;
+        out_h = (sk_sz > 0 ? sketch_hits.data() + sk_off : nullptr);
+        out_b = (sk_sz > 0 ? sketch_blk.data() + sk_off : nullptr);
+        out_r = (sk_sz > 0 ? raw_sk_hits.data() + sk_off : nullptr);
+        out_sz = sk_sz;
         const uint32_t sp = idx.genomes[g].species_idx;
+        sk_mask.clear();
         if (sk_sz >= 16U && !sp_outrankers[sp].empty()) {
             uint32_t nz_raw = 0;
             for (uint32_t u = 0; u < sk_sz; ++u) if (sketch_hits[sk_off + u] > 0) ++nz_raw;
@@ -2054,41 +2213,273 @@ inline int profile_reads(const ProfileConfig& cfg) {
                         }
                     }
                 }
-                sk_h_own.clear(); sk_b_own.clear();
-                sk_h_own.reserve(sk_sz); sk_b_own.reserve(sk_sz);
+                sk_h_own.clear(); sk_b_own.clear(); sk_r_own.clear();
+                sk_h_own.reserve(sk_sz); sk_b_own.reserve(sk_sz); sk_r_own.reserve(sk_sz);
                 for (uint32_t u = 0; u < sk_sz; ++u) {
-                    if (!sk_mask[u]) { sk_h_own.push_back(sketch_hits[sk_off + u]); sk_b_own.push_back(sketch_blk[sk_off + u]); }
+                    if (!sk_mask[u]) {
+                        sk_h_own.push_back(sketch_hits[sk_off + u]);
+                        sk_b_own.push_back(sketch_blk[sk_off + u]);
+                        sk_r_own.push_back(raw_sk_hits[sk_off + u]);
+                    }
                 }
-                use_sk_sz = static_cast<uint32_t>(sk_h_own.size());
-                use_sk_h = (use_sk_sz > 0) ? sk_h_own.data() : nullptr;
-                use_sk_b = (use_sk_sz > 0) ? sk_b_own.data() : nullptr;
+                out_sz = static_cast<uint32_t>(sk_h_own.size());
+                out_h = (out_sz > 0) ? sk_h_own.data() : nullptr;
+                out_b = (out_sz > 0) ? sk_b_own.data() : nullptr;
+                out_r = (out_sz > 0) ? sk_r_own.data() : nullptr;
             }
         }
+    };
+
+    const double eps_init_jack = has_eps_host ? (1.0 - std::exp(-theta_host)) : 0.0;
+    for (uint32_t g = 0; g < ng; ++g) {
+        if (g_raw_best[g] == 0) continue;
+        g_uniq_best[g] = pdetail::lc_or_zero(g_dedup_best[g], DEDUP_WORDS);
+        g_uniq_sp[g] = pdetail::lc_or_zero(g_dedup_sp_uniq[g], DEDUP_WORDS);
+        g_uniq_st[g] = pdetail::lc_or_zero(g_dedup_st_uniq[g], DEDUP_WORDS);
+        g_obs_bins_best[g] = pdetail::pop_or_zero(g_bins_best[g], BIN_WORDS);
+        g_obs_bins_sp[g] = pdetail::pop_or_zero(g_bins_sp_uniq[g], BIN_WORDS);
+        g_obs_bins_st[g] = pdetail::pop_or_zero(g_bins_st_uniq[g], BIN_WORDS);
+        g_dedup_best[g].reset();
+        g_dedup_sp_uniq[g].reset();
+        g_dedup_st_uniq[g].reset();
+        g_bins_st_uniq[g].reset();
+
         const double raw_g = static_cast<double>(std::max<uint64_t>(1ULL, g_raw_best[g]));
         const double uniq_g = std::max(1.0, g_uniq_best[g]);
         const double dup_factor = std::max(1.0, raw_g / uniq_g);
-        AniDual ad = estimate_ani_dual(g_ooa_y4[g], g_ooa_e4[g],
-                                       g_ooa_yy16[g], g_ooa_ye16[g], g_ooa_ee16[g],
-                                       g_ooa_n[g], dup_factor,
-                                       static_cast<double>(g_sum_n[g]), static_cast<double>(g_sum_e[g]),
-                                       static_cast<double>(g_n_chains[g]),
-                                       use_sk_h, use_sk_b,
-                                       use_sk_sz, eps_g, K_MER, ANI_Z_95, ALPHA_FDR, g_ooa_nd[g]);
-        g_ani[g].ani = ad.ani; g_ani[g].se = ad.se;
-        g_ani_ooa[g] = ad.ani_ooa; g_ani_jack[g] = ad.ani_jack; g_se_jack[g] = ad.se_jack;
-        if (sk_sz >= 16U) {
-            const uint32_t* uniq_ptr = sketch_hits.data() + sk_off;
-            if (!sp_outrankers[sp].empty() && sk_mask.size() == sk_sz) {
-                sk_h_own.clear();
-                std::vector<uint32_t> sk_r_own;
-                sk_r_own.reserve(sk_sz);
-                for (uint32_t u = 0; u < sk_sz; ++u) {
-                    if (!sk_mask[u]) { sk_h_own.push_back(uniq_ptr[u]); sk_r_own.push_back(raw_sk_hits[sk_off + u]); }
-                }
-                g_bulk_cov[g] = estimate_bulk_cov_sat(sk_h_own.data(), sk_r_own.data(), static_cast<uint32_t>(sk_h_own.size()), eps_g, ALPHA_FDR);
-            } else {
-                g_bulk_cov[g] = estimate_bulk_cov_sat(uniq_ptr, raw_sk_hits.data() + sk_off, sk_sz, eps_g, ALPHA_FDR);
+        g_ooa_raw[g] = estimate_ani_ooa_raw(g_ooa_y4[g], g_ooa_e4[g],
+                                            g_ooa_yy16[g], g_ooa_ye16[g], g_ooa_ee16[g],
+                                            g_ooa_n[g], dup_factor,
+                                            static_cast<double>(g_sum_n[g]), static_cast<double>(g_sum_e[g]),
+                                            static_cast<double>(g_n_chains[g]),
+                                            K_MER, ANI_Z_95, g_ooa_nd[g]);
+        const uint32_t* use_sk_h = nullptr;
+        const uint8_t* use_sk_b = nullptr;
+        const uint32_t* use_sk_r = nullptr;
+        uint32_t use_sk_sz = 0;
+        prepare_genome_sketch(g, use_sk_h, use_sk_b, use_sk_r, use_sk_sz);
+        g_use_sk_sz[g] = use_sk_sz;
+        g_jack[g] = estimate_ani_jack(use_sk_h, use_sk_b, use_sk_sz, eps_init_jack, K_MER, ALPHA_FDR);
+    }
+
+    // (C) Physical survival upper bound across well-supported species (eps <= min_g UB(1 - a_ooa_raw(g)))
+    //     and DerSimonian-Laird random-effects microbial containment-vs-OOA estimator.
+    auto eval_micro_and_ub = [&](bool& has_m, double& theta_m, double& var_m,
+                                 bool& has_ub, double& theta_ub_min, double& var_ub_min) {
+        has_m = false; theta_m = 0.0; var_m = 1.0;
+        has_ub = false; theta_ub_min = MAX_DNA_THETA; var_ub_min = 1.0;
+        struct MicroObs { double th; double var; uint32_t g; };
+        std::vector<MicroObs> obs;
+        std::vector<uint32_t> well_g;
+        for (uint32_t sp = 0; sp < ns; ++sp) {
+            if (s_raw_best[sp] == 0) continue;
+            uint32_t g = sp_best_g[sp];
+            if (g_raw_best[g] == 0 || !g_ooa_raw[g].used_ooa || g_ooa_raw[g].p_hat <= 0.0) continue;
+            if (g_uniq_sp[g] < static_cast<double>(MIN_UNIQUE_READS)) continue;
+            if (g_obs_bins_best[g] < MIN_OBS_BINS) continue;
+            well_g.push_back(g);
+            // Exclude outranked species from microbial jack-vs-ooa ratio: their ani_jack is outranker-masked
+            // while ani_ooa_raw is unmasked, so the two quantities measure different syncmer sets.
+            if (!sp_outrankers[sp].empty()) continue;
+            const auto& jk = g_jack[g];
+            if (!jk.has_jack || jk.ani_jack <= 0.5) continue;
+            // Genome-wide uniformity guard using eps-independent containment ani_jack^k.
+            uint32_t tot_b = idx.genomes[g].n_bins_indexable;
+            double f_j = std::pow(std::clamp(jk.ani_jack, 0.5, 1.0), static_cast<double>(K_MER));
+            uint32_t eff_b = std::clamp(static_cast<uint32_t>(std::llround(static_cast<double>(tot_b) * f_j)),
+                                        std::min<uint32_t>(tot_b, 32U), tot_b);
+            double eu_j = 0.0, dummy = 0.0;
+            occupancy_moments(g_uniq_best[g], eff_b, eu_j, dummy);
+            double unif_j = (eu_j > 0.0) ? (static_cast<double>(g_obs_bins_best[g]) / eu_j) : 0.0;
+            if (unif_j < MIN_UNIFORMITY_UNIQ) continue;
+            const auto& rw = g_ooa_raw[g];
+            const double aj_val = (jk.ani_jack < 0.5) ? 0.5 : ((jk.ani_jack > 1.0) ? 1.0 : jk.ani_jack);
+            const double log_aj = std::log(aj_val);
+            const double rw_val = (rw.ani_raw > 1e-6) ? rw.ani_raw : 1e-6;
+            const double th_g = log_aj - std::log(rw_val);
+            const double v_jack = (jk.se_jack / aj_val) * (jk.se_jack / aj_val);
+            const double s_ooa = 0.5 * (rw.se_log_lo + rw.se_log_hi);
+            const double v_ooa = s_ooa * s_ooa;
+            // Exact symmetric dual of the host-vs-ub physical consistency test: theta >= 0 requires
+            // ani_jack >= ani_raw; skip genomes whose jackknife significantly undercuts ani_raw
+            // under A_global = A_local (conserved-core/mosaic divergence or med=1 overdispersion).
+            if (th_g + ANI_Z_95 * std::sqrt(v_jack + v_ooa) < 0.0) continue;
+            // Exact half-width of the mathematical conserved-region bias interval [0, -log(ani_jack)]:
+            // vanishes smoothly as ani_jack -> 1, downweights & widens SE for diverged relatives.
+            const double sig_div = (log_aj < 0.0) ? (-0.5 * log_aj) : 0.0;
+            const double v_sum = v_jack + v_ooa + sig_div * sig_div;
+            const double v_g = (v_sum > 1e-10) ? v_sum : 1e-10;
+            if (std::isfinite(th_g) && std::isfinite(v_g)) {
+                obs.push_back({th_g, v_g, g});
             }
+        }
+        // Exact physical upper bound: for every well-supported genome g, A_g <= 1 => theta <= -log(ani_raw_lo(g)).
+        // Uses exact ANI_Z_95 lower bound on ani_raw so corrected [ani_ooa_lo, ani_ooa_hi] never clamps to [1,1,1].
+        for (uint32_t g : well_g) {
+            const auto& rw = g_ooa_raw[g];
+            double th_ub_g = std::clamp(-std::log(std::max(1e-6, rw.ani_raw_lo)), 0.0, MAX_DNA_THETA);
+            if (!has_ub || th_ub_g < theta_ub_min) {
+                has_ub = true;
+                theta_ub_min = th_ub_g;
+                var_ub_min = rw.se_log_lo * rw.se_log_lo;
+            }
+        }
+        if (!obs.empty()) {
+            double sw = 0.0, sw2 = 0.0, swt = 0.0;
+            for (const auto& o : obs) {
+                double w = 1.0 / o.var;
+                sw += w; sw2 += w * w; swt += w * o.th;
+            }
+            double th_fe = swt / sw;
+            double tau2 = 0.0;
+            if (obs.size() >= 2U) {
+                double Q = 0.0;
+                for (const auto& o : obs) {
+                    double d = o.th - th_fe;
+                    Q += d * d / o.var;
+                }
+                double C = sw - sw2 / sw;
+                if (C > 0.0 && Q > static_cast<double>(obs.size() - 1U)) {
+                    tau2 = (Q - static_cast<double>(obs.size() - 1U)) / C;
+                }
+            }
+            double sws = 0.0, swst = 0.0;
+            for (const auto& o : obs) {
+                double ws = 1.0 / (o.var + tau2);
+                sws += ws; swst += ws * o.th;
+            }
+            theta_m = swst / sws;
+            var_m = 1.0 / sws;
+            has_m = std::isfinite(theta_m) && std::isfinite(var_m) && var_m > 0.0;
+        }
+    };
+
+    bool has_eps_micro = false, has_eps_ub = false;
+    double theta_micro = 0.0, var_theta_micro = 1.0;
+    double theta_ub_min = MAX_DNA_THETA, var_ub_min = 1.0;
+    eval_micro_and_ub(has_eps_micro, theta_micro, var_theta_micro, has_eps_ub, theta_ub_min, var_ub_min);
+
+    // One fixed-point update for error_slot_min_count if initial eps_hat changes any genome's min_c.
+    auto combine_eps = [&](bool use_h, double th_h, double v_h,
+                           bool use_m, double th_m, double v_m,
+                           bool use_ub, double th_ub, double v_ub,
+                           double& out_theta, double& out_se_lo, double& out_se_hi,
+                           const char*& out_src) {
+        // Physical consistency test: if host OOA apparent error rate significantly exceeds the
+        // physical upper bound proven by well-supported microbial genomes (e.g., yeast/bacterial rRNA
+        // cross-mapping to human), those host hits do not share the sample's sequencing error rate.
+        // One-sided 1% test (Z_99 = Phi^{-1}(1 - ALPHA_FDR)) against physical upper bound th_ub.
+        constexpr double Z_99 = 2.3263478740408408;
+        if (use_h && use_ub && (th_h - Z_99 * std::sqrt(v_h + v_ub) > th_ub)) {
+            use_h = false;
+        }
+        if (use_h && use_m) {
+            double wh = 1.0 / v_h, wm = 1.0 / v_m;
+            double sw = wh + wm;
+            double Q = (wh * wm / sw) * (th_h - th_m) * (th_h - th_m);
+            double C = sw - (wh * wh + wm * wm) / sw;
+            double tau2 = (C > 0.0 && Q > 1.0) ? ((Q - 1.0) / C) : 0.0;
+            double whs = 1.0 / (v_h + tau2), wms = 1.0 / (v_m + tau2);
+            out_theta = (whs * th_h + wms * th_m) / (whs + wms);
+            double se = std::sqrt(1.0 / (whs + wms));
+            out_se_lo = se; out_se_hi = se;
+            out_src = "host+microbial";
+        } else if (use_h) {
+            out_theta = th_h;
+            double se = std::sqrt(v_h);
+            out_se_lo = se; out_se_hi = se;
+            out_src = "host";
+        } else if (use_m) {
+            out_theta = th_m;
+            double se = std::sqrt(v_m);
+            out_se_lo = se; out_se_hi = se;
+            out_src = "microbial";
+        } else {
+            out_theta = -std::log1p(-eps_qual_global);
+            // Unverified quality: lower uncertainty spans back to eps=0; upper adds modest unverified margin.
+            out_se_lo = std::max(out_theta, 0.005);
+            out_se_hi = 0.005;
+            out_src = "quality_unverified";
+        }
+        // Enforce physical survival upper bound: eps <= min_g UB(1 - ani_raw_g).
+        if (use_ub && out_theta > th_ub) {
+            out_theta = th_ub;
+            double se_ub = std::sqrt(std::max(1e-10, v_ub));
+            if (std::string_view(out_src) == "quality_unverified") {
+                out_se_lo = std::max(out_theta, se_ub);
+                out_se_hi = se_ub;
+            } else {
+                if (out_se_lo < se_ub) out_se_lo = se_ub;
+                if (out_se_hi > se_ub) out_se_hi = se_ub;
+            }
+        }
+        out_theta = std::clamp(out_theta, 0.0, MAX_DNA_THETA);
+    };
+
+    double theta_hat = 0.0, theta_se_lo = 0.0, theta_se_hi = 0.0;
+    const char* eps_source = "quality_unverified";
+    combine_eps(has_eps_host, theta_host, var_theta_host,
+                has_eps_micro, theta_micro, var_theta_micro,
+                has_eps_ub, theta_ub_min, var_ub_min,
+                theta_hat, theta_se_lo, theta_se_hi, eps_source);
+    double eps_hat = std::clamp(1.0 - std::exp(-theta_hat), 0.0, MAX_DNA_ERR_RATE);
+
+    // Check if fixed-point eps_hat changes error_slot_min_count for any genome; if so, refresh once.
+    bool refreshed_jack = false;
+    for (uint32_t g = 0; g < ng; ++g) {
+        if (!g_jack[g].has_jack || g_use_sk_sz[g] < 16U) continue;
+        uint32_t new_mc = error_slot_min_count(g_jack[g].med_u, g_use_sk_sz[g], eps_hat, ALPHA_FDR);
+        if (new_mc != g_jack[g].min_c_used) {
+            const uint32_t* use_sk_h = nullptr;
+            const uint8_t* use_sk_b = nullptr;
+            const uint32_t* use_sk_r = nullptr;
+            uint32_t use_sk_sz = 0;
+            prepare_genome_sketch(g, use_sk_h, use_sk_b, use_sk_r, use_sk_sz);
+            g_jack[g] = estimate_ani_jack(use_sk_h, use_sk_b, use_sk_sz, eps_hat, K_MER, ALPHA_FDR);
+            refreshed_jack = true;
+        }
+    }
+    if (refreshed_jack) {
+        eval_micro_and_ub(has_eps_micro, theta_micro, var_theta_micro, has_eps_ub, theta_ub_min, var_ub_min);
+        combine_eps(has_eps_host, theta_host, var_theta_host,
+                    has_eps_micro, theta_micro, var_theta_micro,
+                    has_eps_ub, theta_ub_min, var_ub_min,
+                    theta_hat, theta_se_lo, theta_se_hi, eps_source);
+        eps_hat = std::clamp(1.0 - std::exp(-theta_hat), 0.0, MAX_DNA_ERR_RATE);
+    }
+
+    constexpr double Z_95_TWO = 1.959963984540054;
+    const double eps_se = (1.0 - eps_hat) * std::max(theta_se_lo, theta_se_hi);
+    const double eps_lo = std::clamp(1.0 - std::exp(-std::max(0.0, theta_hat - Z_95_TWO * theta_se_lo)), 0.0, MAX_DNA_ERR_RATE);
+    const double eps_hi = std::clamp(1.0 - std::exp(-std::min(MAX_DNA_THETA, theta_hat + Z_95_TWO * theta_se_hi)), 0.0, MAX_DNA_ERR_RATE);
+    const bool eps_is_verified = (std::string_view(eps_source) != "quality_unverified");
+
+    // Finalize per-genome ANI (with exact delta-method eps uncertainty propagation) & bulk coverage.
+    for (uint32_t g = 0; g < ng; ++g) {
+        if (g_raw_best[g] == 0) continue;
+        double eps_g = eps_hat;
+        double se_th_lo_g = theta_se_lo;
+        double se_th_hi_g = theta_se_hi;
+        if (!eps_is_verified && g_n_qbases[g] > 0) {
+            double eq = std::clamp(1.0 - std::pow(std::max(1e-9, static_cast<double>(g_sum_qerr_fp[g]) * 1e-6 / static_cast<double>(g_n_qbases[g])), 1.0 / static_cast<double>(K_MER)), 0.0, MAX_DNA_ERR_RATE);
+            double th_q = -std::log1p(-eq);
+            if (has_eps_ub && th_q > theta_ub_min) th_q = theta_ub_min;
+            eps_g = std::clamp(1.0 - std::exp(-th_q), 0.0, MAX_DNA_ERR_RATE);
+            se_th_lo_g = std::max(th_q, 0.005);
+            se_th_hi_g = 0.005;
+        }
+        g_eps[g] = eps_g;
+        AniDual ad = finalize_ani_dual(g_ooa_raw[g], g_jack[g], eps_g, se_th_lo_g, se_th_hi_g, ANI_Z_95);
+        g_ani[g].ani = ad.ani; g_ani[g].se = ad.se;
+        g_ani_ooa[g] = ad.ani_ooa; g_ani_ooa_lo[g] = ad.ani_ooa_lo; g_ani_lo_call[g] = ad.ani_lo_call; g_ani_hi_call[g] = ad.ani_hi_call;
+        g_ani_jack[g] = ad.ani_jack; g_se_jack[g] = ad.se_jack;
+        if (idx.genomes[g].sketch_size >= 16U) {
+            const uint32_t* use_sk_h = nullptr;
+            const uint8_t* use_sk_b = nullptr;
+            const uint32_t* use_sk_r = nullptr;
+            uint32_t use_sk_sz = 0;
+            prepare_genome_sketch(g, use_sk_h, use_sk_b, use_sk_r, use_sk_sz);
+            g_bulk_cov[g] = estimate_bulk_cov_sat(use_sk_h, use_sk_r, use_sk_sz, eps_g, ALPHA_FDR);
         }
     }
     idx.invalidate_main_table();
@@ -2208,7 +2599,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
         uint32_t dbg_id = sp_best_g[best_dom_sp];
         double dom_sp_ani = (dbg_id != UINT32_MAX) ? g_ani[dbg_id].ani : dom_g_ani;
         double dom_sp_eps = (dbg_id != UINT32_MAX) ? g_eps[dbg_id] : eps_hat;
-        double rate_sp = std::clamp(dom_sp_eps + std::max(0.005, 1.0 - dom_sp_ani), 0.005, 0.25);
+        double rate_sp = std::clamp(dom_sp_eps + std::max(0.005, 1.0 - dom_sp_ani), 0.005, MAX_DNA_ERR_RATE);
         for (uint32_t sp : seen_sp_buf) {
             if (sp != best_dom_sp && sp_em_reads[best_dom_sp] > sp_em_reads[sp]) {
                 sp_bleed_mu[sp] += cnt * rate_sp;
@@ -2367,13 +2758,17 @@ inline int profile_reads(const ProfileConfig& cfg) {
         ev.q_val = std::clamp(std::max(sp_q_bh[sp], sp_q_td[sp]), 0.0, 1.0);
         if (ev.q_val <= ALPHA_FDR && ev.log10_bf >= MIN_LOG10_BF) {
             ev.present = true;
-            double ani_hi = ev.ani + ANI_Z_95 * ev.ani_se;
-            if (ani_hi >= SPECIES_ANI_CUTOFF && 0.5 * std::erfc(std::sqrt(g_occ_glrt[ev.best_g])) >= span_alpha) {
+            // Supported-rank rule (R2a): report the finest rank whose cutoff is cleared by the lower bound,
+            // point estimate, and upper bound (so no call ever displays an identity below its rank cutoff).
+            const double ani_lo = g_ani_lo_call[ev.best_g];
+            const double ani_hi = g_ani_hi_call[ev.best_g];
+            if (ani_lo >= SPECIES_ANI_CUTOFF && ev.ani >= SPECIES_ANI_CUTOFF && ani_hi >= SPECIES_ANI_CUTOFF &&
+                0.5 * std::erfc(std::sqrt(g_occ_glrt[ev.best_g])) >= span_alpha) {
                 ev.called_species = true;
                 ev.ascent_rank = 1;
-            } else if (ani_hi >= GENUS_ANI_CUTOFF) {
+            } else if (ani_lo >= GENUS_ANI_CUTOFF && ev.ani >= GENUS_ANI_CUTOFF && ani_hi >= GENUS_ANI_CUTOFF) {
                 ev.ascent_rank = 2;
-            } else if (ani_hi >= FAMILY_ANI_CUTOFF) {
+            } else if (ani_lo >= FAMILY_ANI_CUTOFF && ev.ani >= FAMILY_ANI_CUTOFF && ani_hi >= FAMILY_ANI_CUTOFF) {
                 ev.ascent_rank = 3;
             } else {
                 ev.ascent_rank = 4;
@@ -2706,7 +3101,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
         double p_s = estimate_p_surv_truncated(static_cast<double>(a_sum_n[a]),
                                                static_cast<double>(a_sum_e[a]),
                                                static_cast<double>(a_n_chains[a]));
-        ar.est_ani = (p_s > 0.0) ? std::clamp(std::pow(p_s, 1.0 / static_cast<double>(K_MER)) / std::max(0.5, 1.0 - eps_hat), 0.5, 1.0) : 0.5;
+        ar.est_ani = (p_s > 0.0) ? std::clamp(std::pow(p_s, 1.0 / static_cast<double>(K_MER)) / std::max(1.0 - MAX_DNA_ERR_RATE, 1.0 - eps_hat), 0.5, 1.0) : 0.5;
         double mu = r_amr_bg * static_cast<double>(idx.amr[a].gene_bp) + 1e-4;
         if (ar.cov_frac >= AMR_MIN_COV_FRAC && ar.mean_depth >= AMR_MIN_DEPTH &&
             ar.est_reads >= AMR_MIN_READS && ar.est_ani >= AMR_MIN_ANI) {
@@ -2902,6 +3297,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
     double wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
     double peak_rss = pdetail::get_peak_rss_mb();
     std::string sm_buf = "{\n"
+        "  \"index_canonical_contigs\": " + std::string(idx.canonical_contigs ? "true" : "false") + ",\n"
         "  \"n_reads_input\": " + std::to_string(n_reads_input) + ",\n"
         "  \"n_bases_input\": " + std::to_string(n_bases_input) + ",\n"
         "  \"n_reads_host\": " + std::to_string(n_reads_host) + ",\n"
@@ -2914,6 +3310,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
         "  \"n_called_families\": " + std::to_string(n_called_families) + ",\n"
         "  \"n_called_amr\": " + std::to_string(n_called_amr) + ",\n"
         "  \"estimated_error_rate\": " + pdetail::fmt_f(eps_hat, 6, nan_cnt, inf_cnt) + ",\n"
+        "  \"estimated_error_rate_se\": " + pdetail::fmt_f(eps_se, 6, nan_cnt, inf_cnt) + ",\n"
+        "  \"estimated_error_rate_lo\": " + pdetail::fmt_f(eps_lo, 6, nan_cnt, inf_cnt) + ",\n"
+        "  \"estimated_error_rate_hi\": " + pdetail::fmt_f(eps_hi, 6, nan_cnt, inf_cnt) + ",\n"
+        "  \"error_rate_source\": \"" + std::string(eps_source) + "\",\n"
         "  \"em_iterations\": " + std::to_string(em.iterations) + ",\n"
         "  \"em_max_iterations\": " + std::to_string(em.max_iterations) + ",\n"
         "  \"em_converged\": " + std::string(em.converged ? "true" : "false") + ",\n"

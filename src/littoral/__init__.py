@@ -9,7 +9,7 @@ from typing import Any, Dict, Iterable, List, Optional, Union
 from ._backend import build_native, get_binary
 from ._rescue import rescue_unclassified
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
 __all__ = [
     "__version__",
     "build_native",

@@ -113,7 +113,7 @@ def build_native(force: bool = False, output_path: Optional[Path] = None) -> Pat
     cxx = _pick_compiler()
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(f".tmp.{os.getpid()}")
-    cmd: List[str] = [cxx, "-std=c++20", "-O3", "-Wall", "-Wextra", "-Werror", "-pthread"]
+    cmd: List[str] = [cxx, "-std=c++20", "-O3", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-pthread"]
     if sys.platform.startswith("linux"):
         cmd += ["-fPIE", "-pie"]
     if _probe_openmp(cxx):

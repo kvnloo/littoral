@@ -101,10 +101,10 @@ def mini_index(tmp_path_factory: pytest.TempPathFactory):
 
 
 def test_version_and_cli_help():
-    assert littoral.__version__ == "0.3.1"
+    assert littoral.__version__ == "0.3.2"
     p = subprocess.run([sys.executable, "-m", "littoral.cli", "--version"], capture_output=True, text=True)
     assert p.returncode == 0
-    assert "0.3.1" in p.stdout
+    assert "0.3.2" in p.stdout
 
 
 def test_reference_twin_math():
@@ -1116,7 +1116,7 @@ def test_fixed_outranker_masking_and_dtp_4096_monotone(tmp_path: Path):
 
 
 def test_symmetric_ooa_unbiased_at_95_ani(tmp_path: Path):
-    """Verify PE OOA keeps 0.950 true ANI within +-0.005 (v0.3.1 restores v0.2.0 discordant 2*(op+oe2) weight, so exact 0.950 is ~0.947)."""
+    """Verify PE OOA keeps 0.950 true ANI within +-0.005 under exact 50/50 Strong-Markov weighting."""
     import random
     rng = random.Random(19)
     alt = {"A": "CGT", "C": "AGT", "G": "ACT", "T": "ACG"}

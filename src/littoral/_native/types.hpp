@@ -17,7 +17,7 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.3.1";
+static constexpr const char* VERSION_STR = "0.3.2";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };

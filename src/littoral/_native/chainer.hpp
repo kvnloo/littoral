@@ -964,19 +964,27 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                     if (other_i >= 0) {
                         const ReadChain& oth = pick_is_r1 ? c2[other_i] : c1[other_i];
                         ChainOoa oo = eval_ooa(oth, pick_is_r1 ? 1 : 0, dense);
-                        if (!chain_better(pick, oth) && !chain_better(oth, pick)) {
+                        // Exact 50/50 Strong-Markov average over (R1||R2) and (R2||R1) stopping orders
+                        // (no conditioning on chain_better): when oth has >= 2 seeds both mates stop independently;
+                        // when oth has 1 seed, (oth||pick) stops at pick's first anchor, leaving op.ooa1.
+                        if (oth.n_seeds >= static_cast<uint32_t>(MIN_CHAIN_SEEDS)) {
+                            uint32_t oea = (oo.all_e2 > 0) ? oo.all_e2 : get_uncond(pick_is_r1 ? 1 : 0, dense);
+                            uint32_t pea = (op.all_e2 > 0) ? op.all_e2 : get_uncond(pick_is_r1 ? 0 : 1, dense);
                             fh.ani_y4 = (op.ooa2_y2 + oo.all_y2) + (oo.ooa2_y2 + op.all_y2);
-                            fh.ani_e4 = (op.ooa2_e2 + oo.all_e2) + (oo.ooa2_e2 + op.all_e2);
+                            fh.ani_e4 = (op.ooa2_e2 + oea) + (oo.ooa2_e2 + pea);
+                            fh.ani_nd = (fh.ani_e4 + 2U) / 4U;
                         } else {
                             uint32_t oe2 = (oo.all_e2 > 0) ? oo.all_e2 : get_uncond(pick_is_r1 ? 1 : 0, dense);
-                            fh.ani_y4 = 2U * (op.ooa2_y2 + oo.all_y2);
-                            fh.ani_e4 = 2U * (op.ooa2_e2 + oe2);
+                            fh.ani_y4 = (op.ooa2_y2 + oo.all_y2) + op.ooa1_y2;
+                            fh.ani_e4 = (op.ooa2_e2 + oe2) + op.ooa1_e2;
+                            fh.ani_nd = (op.ooa2_e2 + oe2 + 1U) / 2U;
                         }
-                        fh.ani_nd = (fh.ani_e4 + 2U) / 4U;
                     } else {
+                        // Exact 50/50 Strong-Markov average over (R1||R2) and (R2||R1) stopping orders:
+                        // (op.ooa2 + oe2) + op.ooa2 = 2 * op.ooa2 + oe2.
                         uint32_t oe2 = get_uncond(pick_is_r1 ? 1 : 0, dense);
                         fh.ani_y4 = 2U * op.ooa2_y2;
-                        fh.ani_e4 = 2U * (op.ooa2_e2 + oe2);
+                        fh.ani_e4 = 2U * op.ooa2_e2 + oe2;
                         fh.ani_nd = (op.ooa2_e2 + oe2 + 1U) / 2U;
                     }
                 }

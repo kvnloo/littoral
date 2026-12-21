@@ -48,6 +48,92 @@ inline double inv_norm_sf(double alpha) noexcept {
     return 0.5 * (lo + hi);
 }
 
+// Modified Lentz continued fraction for regularized incomplete beta I_x(a, b) with x < (a+1)/(a+b+2).
+inline double betacf(double a, double b, double x) noexcept {
+    constexpr double FPMIN = 1e-300;
+    constexpr double EPS = 3e-16;
+    const double qab = a + b;
+    const double qap = a + 1.0;
+    const double qam = a - 1.0;
+    double c = 1.0;
+    double d = 1.0 - qab * x / qap;
+    if (std::fabs(d) < FPMIN) d = FPMIN;
+    d = 1.0 / d;
+    double h = d;
+    for (int m = 1; m <= 200; ++m) {
+        const double dm = static_cast<double>(m);
+        const double m2 = 2.0 * dm;
+        double aa = dm * (b - dm) * x / ((qam + m2) * (a + m2));
+        d = 1.0 + aa * d;
+        if (std::fabs(d) < FPMIN) d = FPMIN;
+        c = 1.0 + aa / c;
+        if (std::fabs(c) < FPMIN) c = FPMIN;
+        d = 1.0 / d;
+        h *= d * c;
+        aa = -(a + dm) * (qab + dm) * x / ((a + m2) * (qap + m2));
+        d = 1.0 + aa * d;
+        if (std::fabs(d) < FPMIN) d = FPMIN;
+        c = 1.0 + aa / c;
+        if (std::fabs(c) < FPMIN) c = FPMIN;
+        d = 1.0 / d;
+        const double del = d * c;
+        h *= del;
+        if (std::fabs(del - 1.0) <= EPS) break;
+    }
+    return h;
+}
+
+inline double reg_ibeta(double a, double b, double x) noexcept {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    const double lbeta = std::lgamma(a) + std::lgamma(b) - std::lgamma(a + b);
+    const double front = std::exp(a * std::log(x) + b * std::log1p(-x) - lbeta);
+    if (x < (a + 1.0) / (a + b + 2.0)) {
+        return front * betacf(a, b, x) / a;
+    }
+    return 1.0 - front * betacf(b, a, 1.0 - x) / b;
+}
+
+// Exact Student-t upper-tail survival P(T_df >= t) for t >= 0, df >= 1.
+inline double student_t_sf(double t, int df) noexcept {
+    if (df <= 0 || t <= 0.0) return 0.5;
+    const double v = static_cast<double>(df);
+    const double x = v / (v + t * t);
+    return 0.5 * reg_ibeta(0.5 * v, 0.5, x);
+}
+
+// Exact inverse Student-t upper-tail quantile t_{1 - alpha, df} for alpha in (0, 0.5), df >= 1.
+// Safeguarded log-space Newton-Raphson with exact regularized incomplete-beta survival function.
+inline double inv_t_sf(double alpha, int df) noexcept {
+    if (!(alpha > 0.0) || !(alpha < 0.5) || df <= 0) return 0.0;
+    const double v = static_cast<double>(df);
+    constexpr double PI = 3.14159265358979323846;
+    const double log_c = std::lgamma(0.5 * (v + 1.0)) - std::lgamma(0.5 * v) - 0.5 * std::log(v * PI);
+    const double log_alpha = std::log(alpha);
+    double lo = inv_norm_sf(alpha); // Student-t strictly dominates N(0, 1) upper tail for all df >= 1
+    double hi = std::max(1.0, lo * 1.25);
+    while (student_t_sf(hi, df) > alpha && hi < 1e150) hi *= 2.0;
+    double x = std::sqrt(std::max(lo, 1e-12) * hi);
+    if (!(x > lo && x < hi)) x = 0.5 * (lo + hi);
+    for (int it = 0; it < 64; ++it) {
+        const double sf = student_t_sf(x, df);
+        if (sf > alpha) lo = x;
+        else hi = x;
+        if (hi - lo <= 4.0 * std::numeric_limits<double>::epsilon() * x) break;
+        double nx = 0.5 * (lo + hi);
+        if (sf > 0.0) {
+            const double log_pdf = log_c - 0.5 * (v + 1.0) * std::log1p((x * x) / v);
+            const double ratio = std::exp(log_pdf - std::log(sf));
+            if (ratio > 1e-300 && std::isfinite(ratio)) {
+                const double cand = x + (std::log(sf) - log_alpha) / ratio;
+                if (cand > lo && cand < hi) nx = cand;
+            }
+        }
+        x = nx;
+    }
+    return 0.5 * (lo + hi);
+}
+
 // Log-space Poisson survival function log P(Poisson(mu) >= k), exact via series/Lentz.
 inline double log_poisson_sf(uint64_t k, double mu) noexcept {
     if (k == 0) return 0.0;
@@ -854,7 +940,8 @@ inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
 
 // Whole-genome 16-block genomic jackknife forward-search DTP containment ANI.
 inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
-                                 double eps_eff, int k_mer, double tail_alpha = 0.01) {
+                                 double eps_eff, int k_mer, double tail_alpha = 0.01,
+                                 double alpha_rank = 0.05) {
     AniJack out;
     const double kd = static_cast<double>(k_mer);
     const double eps = std::clamp(eps_eff, 0.0, MAX_DNA_ERR_RATE);
@@ -1012,12 +1099,12 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
             ? (a_full / kd) * (a_full / kd) * (var_s / (s_tot_f * s_tot_f))
             : 1.0;
         double se_j = std::sqrt(std::max(var_jack, var_fish));
-        constexpr double T_95_15 = 1.753050355692555;
+        const double t_rank = inv_t_sf(alpha_rank, J - 1);
         out.has_jack = true;
         out.ani_jack = a_full;
         out.se_jack = se_j;
-        out.ani_jack_lo = std::clamp(a_full - T_95_15 * se_j, 0.5, 1.0);
-        out.ani_jack_hi = std::min(1.0, a_full + T_95_15 * se_j);
+        out.ani_jack_lo = std::clamp(a_full - t_rank * se_j, 0.5, 1.0);
+        out.ani_jack_hi = std::min(1.0, a_full + t_rank * se_j);
     }
     return out;
 }
@@ -1090,11 +1177,12 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                                  double fallback_n, double fallback_e, double fallback_chains,
                                  const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
                                  double eps_eff, int k_mer, double z = 1.6448536269514722,
-                                 double tail_alpha = 0.01, uint64_t sum_nd = 0) {
+                                 double tail_alpha = 0.01, uint64_t sum_nd = 0,
+                                 double alpha_rank = 0.05) {
     AniOoaRaw raw = estimate_ani_ooa_raw(sum_y4, sum_e4, sum_yy16, sum_ye16, sum_ee16,
                                          n_frags, dup_factor, fallback_n, fallback_e, fallback_chains,
                                          k_mer, z, sum_nd);
-    AniJack jack = estimate_ani_jack(sk_hits, sk_blk, sk_size, eps_eff, k_mer, tail_alpha);
+    AniJack jack = estimate_ani_jack(sk_hits, sk_blk, sk_size, eps_eff, k_mer, tail_alpha, alpha_rank);
     return finalize_ani_dual(raw, jack, eps_eff, 0.0, 0.0, z);
 }
 
@@ -1364,16 +1452,14 @@ struct CompSolveOut {
 inline CompSolveOut solve_component_sqp(size_t na,
                                         const std::vector<uint32_t>& single_a,
                                         const std::vector<double>& single_c,
-                                        const std::vector<uint32_t>& off,
-                                        const std::vector<uint32_t>& aid,
-                                        const std::vector<double>& wt,
-                                        const std::vector<double>& cnt,
+                                        const uint32_t* off, size_t nm,
+                                        const uint32_t* aid_q, size_t nnz_c,
+                                        const double* cnt, const double* w_lut,
                                         double comp_tot_d, double global_tot_d,
                                         int max_iter, double tol, double tol_nats,
                                         SolverMode mode = SolverMode::Auto) {
     CompSolveOut out;
     const size_t n_sing = single_a.size();
-    const size_t nm = cnt.size();
     const double inv_tot = 1.0 / comp_tot_d;
     const double kkt_tol = effective_kkt_tol(global_tot_d, tol, tol_nats);
     std::vector<double> d_cur(nm, 0.0);
@@ -1384,7 +1470,7 @@ inline CompSolveOut solve_component_sqp(size_t na,
         const double w = static_cast<double>(off[i + 1] - off[i]);
         full_hess_ops += 0.5 * w * (w + 1.0);
     }
-    const double nnz_tot = static_cast<double>(aid.size() + n_sing);
+    const double nnz_tot = static_cast<double>(nnz_c + n_sing);
 
     auto use_dense_sqp = [&](size_t m_active) noexcept -> bool {
         if (mode == SolverMode::Dense) return true;
@@ -1414,8 +1500,9 @@ inline CompSolveOut solve_component_sqp(size_t na,
             const uint32_t b = off[i], e = off[i + 1];
             double d = 0.0, dd = 0.0;
             for (uint32_t j = b; j < e; ++j) {
-                const uint32_t a = aid[j];
-                const double wv = wt[j];
+                const uint32_t pk = aid_q[j];
+                const uint32_t a = pk >> 8;
+                const double wv = w_lut[pk & 0xFFU];
                 d += cand[a] * wv;
                 dd += (cand[a] - ref_x[a]) * wv;
             }
@@ -1449,13 +1536,19 @@ inline CompSolveOut solve_component_sqp(size_t na,
         for (size_t i = 0; i < nm; ++i) {
             const uint32_t b = off[i], e = off[i + 1];
             double d = 0.0;
-            for (uint32_t j = b; j < e; ++j) d += cur[aid[j]] * wt[j];
+            for (uint32_t j = b; j < e; ++j) {
+                const uint32_t pk = aid_q[j];
+                d += cur[pk >> 8] * w_lut[pk & 0xFFU];
+            }
             if (d <= 0.0 || !std::isfinite(d)) return false;
             if (d_out) (*d_out)[i] = d;
             const double rc = cnt[i];
             ll += rc * std::log(d);
             const double sc = rc / d;
-            for (uint32_t j = b; j < e; ++j) g_out[aid[j]] += wt[j] * sc;
+            for (uint32_t j = b; j < e; ++j) {
+                const uint32_t pk = aid_q[j];
+                g_out[pk >> 8] += w_lut[pk & 0xFFU] * sc;
+            }
         }
         double max_g = 0.0, max_d = 0.0;
         for (size_t a = 0; a < na; ++a) {
@@ -1480,8 +1573,9 @@ inline CompSolveOut solve_component_sqp(size_t na,
         for (size_t i = 0; i < nm; ++i) {
             const double sc = cnt[i] * inv_tot / (d_cur[i] * d_cur[i]);
             for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
-                const double wv = wt[j];
-                diag[aid[j]] += sc * wv * wv;
+                const uint32_t pk = aid_q[j];
+                const double wv = w_lut[pk & 0xFFU];
+                diag[pk >> 8] += sc * wv * wv;
             }
         }
     };
@@ -1588,7 +1682,10 @@ inline CompSolveOut solve_component_sqp(size_t na,
         for (size_t i = 0; i < nm; ++i) {
             const uint32_t b = off[i], e = off[i + 1];
             double num = 0.0;
-            for (uint32_t j = b; j < e; ++j) num += wt[j] * dir[aid[j]];
+            for (uint32_t j = b; j < e; ++j) {
+                const uint32_t pk = aid_q[j];
+                num += w_lut[pk & 0xFFU] * dir[pk >> 8];
+            }
             if (num == 0.0) continue;
             const double u = num / d_cur[i];
             h += cnt[i] * inv_tot * u * u;
@@ -1679,6 +1776,8 @@ inline CompSolveOut solve_component_sqp(size_t na,
             constexpr size_t H_PAR_CHUNKS = 16;
             if (h_ok && nm >= 32768U && m <= 2048U) {
                 // Fixed-16-chunk deterministic Hessian assembly: reduced in exact chunk order 0..15 (1t == Nt bit-identical).
+                const size_t tri_sz = (m * (m + 1U)) / 2U;
+                auto tri_row = [m](size_t r) noexcept -> size_t { return r * m - (r * (r - 1U)) / 2U; };
                 std::vector<std::vector<double>> Hc(H_PAR_CHUNKS);
                 int bad_h = 0;
                 #ifdef _OPENMP
@@ -1688,14 +1787,15 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     const size_t i_lo = (nm * ch) / H_PAR_CHUNKS;
                     const size_t i_hi = (nm * (ch + 1)) / H_PAR_CHUNKS;
                     auto& Hl = Hc[ch];
-                    Hl.assign(m * m, 0.0);
+                    Hl.assign(tri_sz, 0.0);
                     std::vector<std::pair<int, double>> lrow;
                     for (size_t i = i_lo; i < i_hi; ++i) {
                         lrow.clear();
                         const uint32_t b = off[i], e = off[i + 1];
                         for (uint32_t j = b; j < e; ++j) {
-                            const int p = pos_in_s[aid[j]];
-                            if (p >= 0) lrow.emplace_back(p, wt[j]);
+                            const uint32_t pk = aid_q[j];
+                            const int p = pos_in_s[pk >> 8];
+                            if (p >= 0) lrow.emplace_back(p, w_lut[pk & 0xFFU]);
                         }
                         if (lrow.empty()) continue;
                         const double d = d_cur[i];
@@ -1706,9 +1806,10 @@ inline CompSolveOut solve_component_sqp(size_t na,
                         for (size_t r1 = 0; r1 < rs; ++r1) {
                             const size_t p1 = static_cast<size_t>(lrow[r1].first);
                             const double v1 = lrow[r1].second * sc;
-                            double* Hr = Hl.data() + p1 * m;
+                            double* Hr = Hl.data() + tri_row(p1) - p1;
                             for (size_t r2 = r1; r2 < rs; ++r2) {
-                                Hr[static_cast<size_t>(lrow[r2].first)] += v1 * lrow[r2].second;
+                                const size_t p2 = static_cast<size_t>(lrow[r2].first);
+                                if (p2 >= p1) Hr[p2] += v1 * lrow[r2].second;
                             }
                         }
                     }
@@ -1721,8 +1822,9 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     #endif
                     for (size_t r1 = 0; r1 < m; ++r1) {
                         double* Hr = H.data() + r1 * m;
+                        const size_t roff = tri_row(r1) - r1;
                         for (size_t ch = 0; ch < H_PAR_CHUNKS; ++ch) {
-                            const double* Src = Hc[ch].data() + r1 * m;
+                            const double* Src = Hc[ch].data() + roff;
                             for (size_t r2 = r1; r2 < m; ++r2) Hr[r2] += Src[r2];
                         }
                     }
@@ -1732,8 +1834,9 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     hrow.clear();
                     const uint32_t b = off[i], e = off[i + 1];
                     for (uint32_t j = b; j < e; ++j) {
-                        const int p = pos_in_s[aid[j]];
-                        if (p >= 0) hrow.emplace_back(p, wt[j]);
+                        const uint32_t pk = aid_q[j];
+                        const int p = pos_in_s[pk >> 8];
+                        if (p >= 0) hrow.emplace_back(p, w_lut[pk & 0xFFU]);
                     }
                     if (hrow.empty()) continue;
                     const double d = d_cur[i];
@@ -1959,8 +2062,9 @@ inline CompSolveOut solve_component_sqp(size_t na,
                 const double sc = cnt[i] * inv_tot * invd * invd;
                 mf_rate[i] = sc;
                 for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
-                    const uint32_t a = aid[j];
-                    const double wv = wt[j];
+                    const uint32_t pk = aid_q[j];
+                    const uint32_t a = pk >> 8;
+                    const double wv = w_lut[pk & 0xFFU];
                     mf_hdiag[a] += sc * wv * wv;
                     const double ratio = wv * invd;
                     if (ratio > mf_mdiag[a]) mf_mdiag[a] = ratio;
@@ -2007,9 +2111,10 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     const double sc = cnt[i] * inv_tot * invd * invd;
                     mf_rate[i] = sc;
                     for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
-                        const uint32_t a = aid[j];
+                        const uint32_t pk = aid_q[j];
+                        const uint32_t a = pk >> 8;
                         if (theta[a] > 0.0) {
-                            const double wv = wt[j];
+                            const double wv = w_lut[pk & 0xFFU];
                             mf_hdiag[a] += sc * wv * wv;
                         }
                     }
@@ -2040,11 +2145,17 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     for (size_t i = 0; i < nm; ++i) {
                         const uint32_t b = off[i], e = off[i + 1];
                         double u = 0.0;
-                        for (uint32_t j = b; j < e; ++j) u += wt[j] * mf_p[aid[j]];
+                        for (uint32_t j = b; j < e; ++j) {
+                            const uint32_t pk = aid_q[j];
+                            u += w_lut[pk & 0xFFU] * mf_p[pk >> 8];
+                        }
                         if (u == 0.0) continue;
                         const double val = u * mf_rate[i];
                         curv += val * u;
-                        for (uint32_t j = b; j < e; ++j) mf_bp[aid[j]] += wt[j] * val;
+                        for (uint32_t j = b; j < e; ++j) {
+                            const uint32_t pk = aid_q[j];
+                            mf_bp[pk >> 8] += w_lut[pk & 0xFFU] * val;
+                        }
                     }
                     for (size_t i = 0; i < n_sing; ++i) {
                         const uint32_t a = single_a[i];
@@ -2127,21 +2238,43 @@ inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t
                                  double tol_nats = 1e-3,
                                  em_detail::SolverMode mode = em_detail::SolverMode::Auto) {
     EmResult res;
+    // Packed 32-bit CSR entries store (loc_a << 8) | q_dll: requires loc_a < 2^24 and q_dll <= 255.
+    if (n_entities > (1U << 24)) {
+        res.converged = false;
+        return res;
+    }
     res.est_reads.assign(n_entities, 0.0);
     res.est_bases.assign(n_entities, 0.0);
     res.max_iterations = max_iter;
     if (n_ecs == 0 || n_entities == 0) return res;
 
-    double w_lut[64];
-    for (int i = 0; i < 64; ++i) w_lut[i] = std::exp(-0.25 * static_cast<double>(i));
+    // 256 entries so w_lut[pk & 0xFFU] is bounds-safe for every possible uint8_t q_dll (0..255).
+    double w_lut[256];
+    for (int i = 0; i < 256; ++i) w_lut[i] = std::exp(-0.25 * static_cast<double>(i));
 
+    // Pass 1: Active entities & Union-Find connected components directly on entity IDs (O(n_entities) RAM).
     std::vector<uint8_t> is_act(n_entities, 0);
+    std::vector<uint32_t> uf(n_entities);
+    for (uint32_t g = 0; g < n_entities; ++g) uf[g] = g;
+    auto uf_find = [&](uint32_t x) noexcept {
+        while (uf[x] != x) { uf[x] = uf[uf[x]]; x = uf[x]; }
+        return x;
+    };
     uint64_t total_reads = 0;
     size_t nnz = 0, n_multi = 0;
     for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) noexcept {
         if (count == 0 || len == 0) return;
         total_reads += count;
-        if (len >= 2) { ++n_multi; nnz += len; }
+        if (len >= 2) {
+            ++n_multi;
+            nnz += len;
+            const uint32_t e0 = mem[0] >> 8;
+            const uint32_t r0 = uf_find(e0);
+            for (size_t i = 1; i < len; ++i) {
+                const uint32_t rj = uf_find(mem[i] >> 8);
+                if (r0 != rj) uf[rj] = r0;
+            }
+        }
         for (size_t i = 0; i < len; ++i) {
             const uint32_t eid = mem[i] >> 8;
             if (eid < n_entities) is_act[eid] = 1;
@@ -2154,6 +2287,7 @@ inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t
     for (uint32_t g = 0; g < n_entities; ++g) {
         if (is_act[g]) { g2a[g] = static_cast<uint32_t>(act_ids.size()); act_ids.push_back(g); }
     }
+    std::vector<uint8_t>().swap(is_act);
     const size_t na = act_ids.size();
     const double tot_d = static_cast<double>(total_reads);
 
@@ -2171,46 +2305,16 @@ inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t
         return res;
     }
 
-    std::vector<double> sc_by_a(na, 0.0);
-    std::vector<uint32_t> off, aid;
-    std::vector<double> wt, cnt;
-    off.reserve(n_multi + 1); aid.reserve(nnz); wt.reserve(nnz); cnt.reserve(n_multi);
-    off.push_back(0U);
-    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) {
-        if (count == 0 || len == 0) return;
-        const double rc = static_cast<double>(count);
-        if (len == 1) { sc_by_a[g2a[mem[0] >> 8]] += rc; return; }
-        cnt.push_back(rc);
-        for (size_t i = 0; i < len; ++i) {
-            aid.push_back(g2a[mem[i] >> 8]);
-            wt.push_back(w_lut[mem[i] & 0xFFU]);
-        }
-        off.push_back(static_cast<uint32_t>(aid.size()));
-    });
-    const size_t nm = cnt.size();
-
-    // Exact Union-Find connected-component decomposition of the EC bipartite graph.
-    std::vector<uint32_t> uf(na);
-    for (uint32_t a = 0; a < static_cast<uint32_t>(na); ++a) uf[a] = a;
-    auto uf_find = [&](uint32_t x) noexcept {
-        while (uf[x] != x) { uf[x] = uf[uf[x]]; x = uf[x]; }
-        return x;
-    };
-    for (size_t i = 0; i < nm; ++i) {
-        const uint32_t b = off[i], e = off[i + 1];
-        const uint32_t r0 = uf_find(aid[b]);
-        for (uint32_t j = b + 1; j < e; ++j) {
-            const uint32_t rj = uf_find(aid[j]);
-            if (r0 != rj) uf[rj] = r0;
-        }
-    }
-    std::vector<int> root2cid(na, -1);
+    std::vector<int> root2cid(n_entities, -1);
     std::vector<std::vector<uint32_t>> comps;
     for (uint32_t a = 0; a < static_cast<uint32_t>(na); ++a) {
-        const uint32_t r = uf_find(a);
+        const uint32_t r = uf_find(act_ids[a]);
         if (root2cid[r] < 0) { root2cid[r] = static_cast<int>(comps.size()); comps.emplace_back(); }
         comps[static_cast<size_t>(root2cid[r])].push_back(a);
     }
+    std::vector<uint32_t>().swap(uf);
+    std::vector<int>().swap(root2cid);
+
     const size_t nc = comps.size();
     std::vector<int> a2cid(na, 0);
     std::vector<uint32_t> a2loc(na, 0U);
@@ -2220,22 +2324,59 @@ inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t
             a2loc[comps[c][j]] = static_cast<uint32_t>(j);
         }
     }
-    std::vector<std::vector<uint32_t>> comp_multi(nc);
+
+    // Pass 2: Size each component's slice & accumulate singleton counts.
+    std::vector<double> sc_by_a(na, 0.0);
     std::vector<double> comp_reads(nc, 0.0);
-    for (size_t a = 0; a < na; ++a) {
-        if (sc_by_a[a] > 0.0) comp_reads[static_cast<size_t>(a2cid[a])] += sc_by_a[a];
+    std::vector<size_t> comp_nm(nc, 0U), comp_nnz(nc, 0U);
+    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) noexcept {
+        if (count == 0 || len == 0) return;
+        const double rc = static_cast<double>(count);
+        const uint32_t a0 = g2a[mem[0] >> 8];
+        const size_t c = static_cast<size_t>(a2cid[a0]);
+        comp_reads[c] += rc;
+        if (len == 1) {
+            sc_by_a[a0] += rc;
+        } else {
+            ++comp_nm[c];
+            comp_nnz[c] += len;
+        }
+    });
+
+    // Build ONE packed 4-byte-per-nnz component-partitioned CSR (zero wt[] double array, zero sub_* copy).
+    std::vector<size_t> off_base(nc + 1U, 0U), cnt_base(nc + 1U, 0U), nz_base(nc + 1U, 0U);
+    for (size_t c = 0; c < nc; ++c) {
+        off_base[c + 1U] = off_base[c] + comp_nm[c] + 1U;
+        cnt_base[c + 1U] = cnt_base[c] + comp_nm[c];
+        nz_base[c + 1U] = nz_base[c] + comp_nnz[c];
     }
-    for (size_t i = 0; i < nm; ++i) {
-        const size_t c = static_cast<size_t>(a2cid[aid[off[i]]]);
-        comp_multi[c].push_back(static_cast<uint32_t>(i));
-        comp_reads[c] += cnt[i];
-    }
+    std::vector<uint32_t> off(off_base[nc], 0U);
+    std::vector<uint32_t> aid_q(nnz);
+    std::vector<double> cnt(n_multi);
+    std::vector<size_t> cur_ec(nc, 0U);
+    std::vector<uint32_t> cur_nz(nc, 0U);
+    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) noexcept {
+        if (count == 0 || len < 2) return;
+        const size_t c = static_cast<size_t>(a2cid[g2a[mem[0] >> 8]]);
+        const size_t ei = cur_ec[c]++;
+        uint32_t nz = cur_nz[c];
+        cnt[cnt_base[c] + ei] = static_cast<double>(count);
+        uint32_t* dst = aid_q.data() + nz_base[c] + nz;
+        for (size_t i = 0; i < len; ++i) {
+            dst[i] = (a2loc[g2a[mem[i] >> 8]] << 8) | (mem[i] & 0xFFU);
+        }
+        nz += static_cast<uint32_t>(len);
+        cur_nz[c] = nz;
+        off[off_base[c] + ei + 1U] = nz;
+    });
+    std::vector<size_t>().swap(cur_ec);
+    std::vector<uint32_t>().swap(cur_nz);
 
     std::vector<double> theta(na, 0.0);
     int max_it_used = 1;
     bool all_conv = true;
-    std::vector<uint32_t> sub_sa, sub_off, sub_aid;
-    std::vector<double> sub_sc, sub_wt, sub_cnt;
+    std::vector<uint32_t> sub_sa;
+    std::vector<double> sub_sc;
     for (size_t c = 0; c < nc; ++c) {
         const double w_c = comp_reads[c] / tot_d;
         const auto& mems = comps[c];
@@ -2250,23 +2391,19 @@ inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t
                 sub_sc.push_back(sc_by_a[mems[j]]);
             }
         }
-        sub_off.clear(); sub_aid.clear(); sub_wt.clear(); sub_cnt.clear();
-        sub_off.push_back(0U);
-        for (uint32_t mi : comp_multi[c]) {
-            sub_cnt.push_back(cnt[mi]);
-            for (uint32_t j = off[mi]; j < off[mi + 1]; ++j) {
-                sub_aid.push_back(a2loc[aid[j]]);
-                sub_wt.push_back(wt[j]);
-            }
-            sub_off.push_back(static_cast<uint32_t>(sub_aid.size()));
-        }
         em_detail::CompSolveOut cs = em_detail::solve_component_sqp(
-            mems.size(), sub_sa, sub_sc, sub_off, sub_aid, sub_wt, sub_cnt,
+            mems.size(), sub_sa, sub_sc,
+            off.data() + off_base[c], comp_nm[c],
+            aid_q.data() + nz_base[c], comp_nnz[c],
+            cnt.data() + cnt_base[c], w_lut,
             comp_reads[c], tot_d, max_iter, tol, tol_nats, mode);
         if (cs.iters > max_it_used) max_it_used = cs.iters;
         all_conv = all_conv && cs.converged;
         for (size_t j = 0; j < mems.size(); ++j) theta[mems[j]] = w_c * cs.theta[j];
     }
+    std::vector<uint32_t>().swap(off);
+    std::vector<uint32_t>().swap(aid_q);
+    std::vector<double>().swap(cnt);
 
     // Exact global KKT gap, nats-scaled certificate, & EM delta verification pass at final theta_T.
     std::vector<double> g_glob(na, 0.0);
@@ -2274,14 +2411,14 @@ inline EmResult run_ec_em_stream(ForEachEc&& for_each_ec, size_t n_ecs, uint32_t
     for (size_t a = 0; a < na; ++a) {
         if (sc_by_a[a] > 0.0 && theta[a] > 0.0) g_glob[a] += sc_by_a[a] / theta[a];
     }
-    for (size_t i = 0; i < nm; ++i) {
-        const uint32_t b = off[i], e = off[i + 1];
+    for_each_ec([&](const uint32_t* mem, size_t len, uint64_t count, uint64_t) noexcept {
+        if (count == 0 || len < 2) return;
         double d = 0.0;
-        for (uint32_t j = b; j < e; ++j) d += theta[aid[j]] * wt[j];
-        if (d <= 0.0) continue;
-        const double sc = cnt[i] / d;
-        for (uint32_t j = b; j < e; ++j) g_glob[aid[j]] += wt[j] * sc;
-    }
+        for (size_t i = 0; i < len; ++i) d += theta[g2a[mem[i] >> 8]] * w_lut[mem[i] & 0xFFU];
+        if (d <= 0.0) return;
+        const double sc = static_cast<double>(count) / d;
+        for (size_t i = 0; i < len; ++i) g_glob[g2a[mem[i] >> 8]] += w_lut[mem[i] & 0xFFU] * sc;
+    });
     double max_g = 0.0, max_d = 0.0;
     for (size_t a = 0; a < na; ++a) {
         const double ga = g_glob[a] * inv_tot;

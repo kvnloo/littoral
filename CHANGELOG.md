@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.1] — 2026-12-21
+
+### Added
+- **Key-only read-once streaming projection (`profiler.hpp`, `KeySpool`):** For regular seekable inputs (with `FileStamp` check between Pass 1 and Pass 3 (a chunked-striped fallback path remains for non-regular descriptors in `profiler.hpp`, while plain and gzipped FIFOs remain unsupported because pre-existing `StrictLineReader::open` at `io_util.hpp:194` calls `fread(2) + rewind()`)), Pass 1 spills only delta-varint encoded distinct 54-bit keys instead of raw `ChunkAnchor`/`StripeQuery`/`FragChunkMem` records (`D6300` spill on 48.8 GB `bb_refseq_8500` drops **47.5x** from `24.01 GB` to `0.505 GB`; across all 7 runs `6.2–24.0 GB` drops to **`0.505–2.55 GB`**). Pass 3 re-reads verified inputs once against the compact `122–153 MB` projected table and emits read-level outputs directly without Pass 4.
+- **Page-aligned `POSIX_FADV_DONTNEED` (`stream::PageEvictor`, `stream_index.hpp`):** Aligns every eviction call to `sysconf(_SC_PAGESIZE)`, retaining partial boundary stubs until adjacent spans close them (`19/19` unaligned calls & `18` skipped complete pages in `v0.4.0` -> **`0` unaligned & `0` skipped complete pages**; Linux-guarded `#ifdef __linux__`).
+- **Dynamic `inv_t_sf(alpha_rank, 15)` (`stats.hpp`, `profiler.hpp`):** Eliminates fixed `T_95_15 = 1.753050355692555` in `estimate_ani_jack` using regularized incomplete beta (modified Lentz CF + safeguarded log-space Newton; `max_abs_err = 1.64e-14` vs. `scipy.stats.t.isf` for `alpha <= 0.45`; for `alpha in [0.459, 0.5)`, hitting the 64-step cap returns the bracket midpoint with up to `8.7e-4` abs / `0.83%` rel error, queued to return the last iterate in `v0.5.0`), so `--alpha-rank` now governs both normal-quantile and 16-block jackknife rank bounds.
+- **Packed-CSR bounds safety & regression tests (`stats.hpp`, `tests/test_v041_tA.py`):** Added explicit `n_entities > (1U << 24)` guard and widened `w_lut[64] -> w_lut[256]` so `w_lut[pk & 0xFFU]` is bounds-safe for all `uint8_t` `q_dll` values; added 5 tests (`68` tests total) plus explicit `version` check in `tests/test_littoral_contract.py`.
+
+### Changed
+- **Downstream heap compaction (`stats.hpp`, `profiler.hpp`):** Component-partitioned 4-byte `aid_q = (loc_a << 8) | q_dll` CSR (no `wt[]` expansion or `sub_*` copy, 6x smaller), packed upper-triangular Hessian with `p2 >= p1` guard, lazy per-genome sketch arrays, unlinked varint `DeferredPostEmSpool` in `stream` mode, `ec_map` shrink, and `#ifdef __GLIBC__` `malloc_trim(0)` at phase boundaries. Cuts 48.8 GB `bb_refseq_8500` `stream` peak `VmHWM` from `1.57–3.65 GiB` to **`1.10–1.39 GiB`**. All 4 TSVs remain **100% `cmp -s` byte-identical** to `v0.4.0`. *Known timing tradeoffs:* on 5/7 `bb_refseq_8500` runs, single-stream `zlib1g` Pass-3 re-inflate increases `stream` wall time (`marine_lr_s0` `76.5 -> 135.1 s`, `marine_sr_s0` `165.3 -> 210.8 s`, `marine_sr_s1` `231.0 -> 245.7 s`, `strain_lr_s0` `38.2 -> 53.0 s`, `strain_sr_s1` `103.0 -> 105.3 s`; `D6300` `102.9 -> 93.4 s`, `strain_sr_s0` `124.7 -> 123.3 s`); cross-container `mmap` wall rises `0.3%–29%` on 6/7 runs (`marine_sr_s0` `96.3 -> 124.1 s`) and `bb_eval` runtime rises `528.8 -> 572.3 s` (`+8.2%`).
+- **Fixed `v0.4.0` documentation nits:** Updated `v0.4.0` test count `61 -> 63` in `CHANGELOG.md`, aligned `README.md` Known issues (`EFBIG` harness proxy + `6.2 GB` long-read spill qualifier), removed stale DerSimonian–Laird / fixed `Z_99` text in `METHOD.md:55`, and refreshed `C3_CONSTANT_AUDIT.md` (`17` open cliffs unchanged, `0` new cliffs).
+
 ## [0.4.0] — 2026-12-20
 
 ### Added
@@ -7,12 +19,12 @@
 - **Read-once streaming projection (`stream_index.hpp`, `--index-mode auto|mmap|stream`):** Streams unmodified Format v2 `.lit` indexes in a single verified pass with `POSIX_FADV_DONTNEED` and unlinked temp spill files (`17.0 MiB` `VmHWM` under a `256 MiB` `RLIMIT_AS` join on 48.8 GB `bb_refseq_8500`; `1.57–3.65 GiB` end-to-end vs. `47–48 GiB` `mmap`, `100%` byte-identical 4 TSVs; `232/232` static bit-flips and `5/5` read-once boundary probes verified). Adds `prefix[2^22] == n_keys` check on open and `key < 2^54` guard.
 - **Zero-magic-constant read-level chimera filter (`profiler.hpp`):** Rejects fragments where `fd2 > 0 && fd2 >= cd2` (order-, RC-, and mate-swap-invariant). Reduces `mapped_structureless` 5x30-bp chimeric species calls from `0/0/17` (`first40`) and `0/17/66` (`all305`) to **`0/0/0` on both `Q40` and `Q8`**.
 - **CLI flags `--alpha` (default `0.01`) and `--alpha-rank` (default `0.05`):** Exposes both declared operating-point levels (and Python `profile()`/`classify()` kwargs), rejecting out-of-range values with exit code `2`.
-- **Permanent regression tests (`61` tests total):** Added `tests/test_v040_c1.py`, `tests/test_v040_c2_stream.py`, and `tests/test_v040_debt.py`; aligned `tests/test_v032_regressions.py:_compile_cpp_helper` with `_native_dir()`.
+- **Permanent regression tests (`63` tests total):** Added `tests/test_v040_c1.py`, `tests/test_v040_c2_stream.py`, and `tests/test_v040_debt.py`; aligned `tests/test_v032_regressions.py:_compile_cpp_helper` with `_native_dir()`.
 
 ### Changed
 - **Eliminated `MIN_UNIFORMITY_RAW = 0.10` (`18 -> 17` open cliffs):** Recovers VZV `3050294` (`SRR8580949`, `ANI = 0.99744`, `log10 BF = 19.336`) and *S. epidermidis* `1282` (both competitively confirmed), with `0` trap/null FPs.
 - **Exact fast-path-only host stopping time `m_req_fast(n)` + `inv_norm_sf` + Cochran–Birge pooling:** Cuts 2 kb uniform-error host bias at 13% error from `-0.0142` to `+0.0008` (`max |bias| = 0.0008`), eliminates hardcoded `Z_99` literals via safeguarded Newton `inv_norm_sf`, uses Bonferroni `inv_norm_sf(alpha / max(1, n_ub))` for host-vs-`theta_ub` consistency (`27/27` real human-host samples retained, up from `25/27`), and replaces `k = 2` DerSimonian–Laird with fixed-effect inverse-variance pooling and Cochran–Birge SE.
-- **Fixed `v0.3.2` non-blocking metadata nits:** Updated `C3_CONSTANT_AUDIT.md`, the open constant-cliff list, and `benchmarks/numbers.json` to match `v0.4.0` `src/` tree `fbf5f0b6c609d2b66d2b1c71d9c50629e0d5cdc7` and `61` tests (`17` open cliffs + `2` declared CLI levels).
+- **Fixed `v0.3.2` non-blocking metadata nits:** Updated `C3_CONSTANT_AUDIT.md`, the open constant-cliff list, and `benchmarks/numbers.json` to match `v0.4.0` `src/` tree `fbf5f0b6c609d2b66d2b1c71d9c50629e0d5cdc7` and `63` tests (`17` open cliffs + `2` declared CLI levels).
 
 ## [0.3.2] - 2026-12-20
 

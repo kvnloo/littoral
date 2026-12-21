@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -105,15 +106,76 @@ inline bool pwrite_exact(int fd, const void* src, size_t nbytes, uint64_t off, s
     return true;
 }
 
+inline uint64_t system_page_size() noexcept {
+    static const uint64_t ps = []() noexcept -> uint64_t {
+        #ifdef _SC_PAGESIZE
+        const long v = ::sysconf(_SC_PAGESIZE);
+        if (v > 0) return static_cast<uint64_t>(v);
+        #endif
+        return 4096ULL;
+    }();
+    return ps;
+}
+
 inline void advise_dontneed(int fd, uint64_t off, uint64_t len) noexcept {
     #ifdef __linux__
-    if (fd >= 0 && len > 0ULL) {
+    const uint64_t ps = system_page_size();
+    if (fd >= 0 && len > 0ULL && (off % ps) == 0ULL && (len % ps) == 0ULL) {
         (void)::posix_fadvise(fd, static_cast<off_t>(off), static_cast<off_t>(len), POSIX_FADV_DONTNEED);
     }
     #else
     (void)fd; (void)off; (void)len;
     #endif
 }
+
+// Tracks disjoint covered byte spans so every POSIX_FADV_DONTNEED call is strictly page-aligned
+// (offset % ps == 0, length % ps == 0, length > 0) and partial boundary pages are retained until
+// the adjacent span completes them (0 complete pages skipped even across out-of-order cursors).
+struct PageEvictor {
+    std::map<uint64_t, uint64_t> pending; // disjoint partial spans [lo, hi), each < ps
+
+    void clear() noexcept { pending.clear(); }
+
+    // Record covered byte span [off, off + len) and return the newly completed page-aligned
+    // range [adv_off, adv_off + adv_len) ready to pass to POSIX_FADV_DONTNEED.
+    bool mark_and_collect(uint64_t off, uint64_t len, uint64_t& adv_off, uint64_t& adv_len) {
+        adv_off = 0ULL;
+        adv_len = 0ULL;
+        if (len == 0ULL) return false;
+        uint64_t lo = off;
+        uint64_t hi = off + len;
+        auto it = pending.lower_bound(lo);
+        if (it != pending.begin()) {
+            auto prev = std::prev(it);
+            if (prev->second >= lo) it = prev;
+        }
+        while (it != pending.end() && it->first <= hi) {
+            if (it->first < lo) lo = it->first;
+            if (it->second > hi) hi = it->second;
+            it = pending.erase(it);
+        }
+        const uint64_t ps = system_page_size();
+        const uint64_t pa = ((lo + ps - 1ULL) / ps) * ps;
+        const uint64_t pb = (hi / ps) * ps;
+        if (pa < pb) {
+            adv_off = pa;
+            adv_len = pb - pa;
+            if (lo < pa) pending.emplace(lo, pa);
+            if (pb < hi) pending.emplace(pb, hi);
+            return true;
+        }
+        pending.emplace(lo, hi);
+        return false;
+    }
+
+    uint64_t evict(int fd, uint64_t off, uint64_t len) {
+        uint64_t adv_off = 0ULL, adv_len = 0ULL;
+        if (mark_and_collect(off, len, adv_off, adv_len)) {
+            advise_dontneed(fd, adv_off, adv_len);
+        }
+        return adv_len;
+    }
+};
 
 struct StreamArchive {
     int fd = -1;
@@ -321,6 +383,7 @@ struct ReadOnceAccounting {
     uint64_t reads = 0;
     uint64_t reused = 0;
     uint64_t advised = 0;
+    mutable PageEvictor evictor;
 
     bool init(const StreamArchive& a, std::initializer_list<uint64_t> cuts,
               bool release_cache, int threads, std::string& err) {
@@ -334,6 +397,12 @@ struct ReadOnceAccounting {
         reads = 0;
         reused = 0;
         advised = 0;
+        evictor.clear();
+        if (drop_cache && a.begin > 0ULL) {
+            // Seed [0, a.begin) already read by StreamArchive::open() so page 0 / header boundary
+            // page is closed as soon as the first body chunk is fetched.
+            advised += evictor.evict(a.fd, 0ULL, a.begin);
+        }
 
         uint64_t prev = a.begin;
         for (uint64_t p : cuts) {
@@ -400,8 +469,7 @@ struct ReadOnceAccounting {
         }
 
         if (drop_cache) {
-            advise_dontneed(file->fd, off, n);
-            advised += n;
+            advised += evictor.evict(file->fd, off, n);
         }
         return true;
     }
@@ -476,8 +544,7 @@ struct ReadOnceAccounting {
             bytes += n;
             reads += static_cast<uint64_t>(n_c);
             if (drop_cache) {
-                advise_dontneed(file->fd, s_lo, n);
-                advised += n;
+                advised += evictor.evict(file->fd, s_lo, n);
             }
             return true;
         };
@@ -522,6 +589,13 @@ struct ReadOnceAccounting {
         if (!FileStamp::read(file->fd, now, err) || now != file->stamp) {
             err = "index file changed while streaming";
             return false;
+        }
+        if (drop_cache && file->end <= file->stamp.size) {
+            const uint64_t ps = system_page_size();
+            const uint64_t aligned_eof = ((file->stamp.size + ps - 1ULL) / ps) * ps;
+            if (aligned_eof > file->end) {
+                (void)evictor.evict(file->fd, file->end, aligned_eof - file->end);
+            }
         }
         return true;
     }
@@ -795,6 +869,8 @@ struct ExternalKeySorter {
     uint64_t distinct_count = 0;
     std::vector<uint64_t> buf;
     std::vector<Run> runs;
+    PageEvictor write_evictor;
+    PageEvictor read_evictor;
 
     ExternalKeySorter() = default;
     ~ExternalKeySorter() { close(); }
@@ -808,6 +884,8 @@ struct ExternalKeySorter {
         }
         std::vector<uint64_t>().swap(buf);
         std::vector<Run>().swap(runs);
+        write_evictor.clear();
+        read_evictor.clear();
     }
 
     static uint64_t compute_run_limit(uint64_t n_est, uint64_t b) noexcept {
@@ -859,7 +937,7 @@ struct ExternalKeySorter {
         const size_t k = static_cast<size_t>(std::unique(buf.begin(), buf.end()) - buf.begin());
         const uint64_t nb = static_cast<uint64_t>(k) * sizeof(uint64_t);
         if (!pwrite_exact(fd, buf.data(), static_cast<size_t>(nb), spill_bytes, err)) return false;
-        advise_dontneed(fd, spill_bytes, nb);
+        (void)write_evictor.evict(fd, spill_bytes, nb);
         runs.push_back({spill_bytes, spill_bytes + nb, spill_bytes, 0ULL, 0ULL});
         spill_bytes += nb;
         buf.clear();
@@ -899,7 +977,7 @@ struct ExternalKeySorter {
                 r.pos = 0;
                 const uint64_t nb = r.count * sizeof(uint64_t);
                 if (!pread_exact(fd, block, static_cast<size_t>(nb), r.next, err)) return false;
-                advise_dontneed(fd, r.next, nb);
+                (void)read_evictor.evict(fd, r.next, nb);
                 r.next += nb;
             }
             heap.push_back({block[r.pos++], idx});

@@ -101,7 +101,7 @@ def mini_index(tmp_path_factory: pytest.TempPathFactory):
 
 
 def test_version_and_cli_help():
-    assert littoral.__version__ == "0.4.0"
+    assert littoral.__version__ == "0.4.1"
     p = subprocess.run([sys.executable, "-m", "littoral.cli", "--version"], capture_output=True, text=True)
     assert p.returncode == 0
     assert littoral.__version__ in p.stdout
@@ -133,8 +133,12 @@ def test_detection_host_depletion_amr_and_invariance(mini_index, tmp_path: Path)
 
     od1 = tmp_path / "out_t1"
     od4 = tmp_path / "out_t4"
+    import json as _json
     sm1 = littoral.classify(idx, fq, od1, threads=1, emit_unclassified=True)
     sm4 = littoral.profile(idx, fq, od4, threads=4)
+    assert sm1["version"] == littoral.__version__
+    assert sm4["version"] == littoral.__version__
+    assert _json.loads((od4 / "summary.json").read_text(encoding="utf-8"))["version"] == littoral.__version__
 
     assert sm1["n_reads_input"] == len(reads)
     assert (

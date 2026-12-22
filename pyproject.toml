@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "littoral"
-version = "0.7.0"
+version = "0.8.0"
 description = "Low-RAM, zero-tuning clinical metagenomics profiler, pathogen detector, strain resolver, and AMR profiler via collinear open-syncmer chaining and reverse-decoy FDR."
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "third_party/zlib-ng/LICENSE.md"]
 requires-python = ">=3.10"
 authors = [
   { name = "Alexander Tarashansky", email = "alec@openevidence.com" },
@@ -53,7 +53,16 @@ Issues = "https://github.com/openevidence/littoral/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-littoral = ["_native/*.hpp", "_native/*.cpp"]
+littoral = [
+  "_native/*.hpp",
+  "_native/*.cpp",
+  "_native/zlib_ng/*.c",
+  "_native/zlib_ng/*.h",
+  "_native/zlib_ng/LICENSE.md",
+  "_native/zlib_ng/arch/generic/*",
+  "_native/zlib_ng/arch/x86/*",
+  "_native/zlib_ng/arch/arm/*",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

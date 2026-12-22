@@ -1,71 +1,72 @@
 {
-  "version": "0.7.0",
-  "src_tree_sha256": "586f4f886809ccd17136da1062b2cc70c8b2a365",
-  "base_v041_commit": "63b7b7dccef200c794f5be37dbc82414c723e2de",
-  "binary_sha256_gcc_zlib": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-  "binary_sha256_gcc_zlibng": "9350c8609e55282f32630a58775c54398f71dc360332c0c5f9c50cabc7c6cdb6",
+  "version": "0.8.0",
+  "src_tree_sha256": "62dff5e08fc721ff5d095d77ce27814dce3f59e2",
+  "base_v041_commit": "788cf0c44a292f1a7b006422d355825e3e836620",
+  "binary_sha256_gcc_vendored_zlibng": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+  "binary_sha256_gcc_zlib": "be4d1514761e3fd98fd602bee461d4fcf9b885141ca37cec06fafaa7cf00955e",
+  "binary_sha256_gcc_sys_zlibng": "45ab6ae274da1692e1885ff8e171d8a90c77fa5ee9beefe60532899141d25e31",
   "three_toolchain_byte_exact": true,
-  "pytest_summary": "127 passed in 523.18s (0:08:43)",
+  "pytest_summary": "141 passed in 679.79s (0:11:19)",
   "c3_open_cliffs": 20,
   "c3_accepted_levels": 2,
   "c3_total_swept": 61,
   "c3_literal_census": {
-    "python_occurrences": 172,
-    "python_distinct": 34,
-    "cpp_occurrences": 6330,
-    "cpp_distinct": 273,
-    "cpp_constexpr": 163
+    "python_occurrences": 182,
+    "python_distinct": 36,
+    "cpp_occurrences": 6651,
+    "cpp_distinct": 282,
+    "cpp_constexpr": 172
   },
   "stream_integrity": {
-    "binary_sha256_new": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256_new": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+    "binary_sha256_old": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "mmap_vs_stream_byte_identity": {
       "clin_spike_25": {
         "1t": {
           "eq_4tsv": true,
-          "mmap_s": 8.125,
-          "mmap_mb": 1590.64,
-          "stream_s": 10.4,
-          "stream_mb": 596.42
+          "mmap_s": 6.904,
+          "mmap_mb": 1587.35,
+          "stream_s": 9.104,
+          "stream_mb": 600.2
         },
         "16t": {
           "eq_4tsv": true,
-          "mmap_s": 1.903,
-          "mmap_mb": 1626.23,
-          "stream_s": 2.76,
-          "stream_mb": 663.82
+          "mmap_s": 1.9,
+          "mmap_mb": 1624.82,
+          "stream_s": 2.249,
+          "stream_mb": 662.02
         }
       },
       "ont_meta": {
         "1t": {
           "eq_4tsv": true,
-          "mmap_s": 18.974,
-          "mmap_mb": 1719.0,
-          "stream_s": 30.358,
-          "stream_mb": 1031.86
+          "mmap_s": 15.892,
+          "mmap_mb": 1719.5,
+          "stream_s": 23.753,
+          "stream_mb": 1043.11
         },
         "16t": {
           "eq_4tsv": true,
-          "mmap_s": 6.387,
-          "mmap_mb": 2010.32,
-          "stream_s": 10.879,
-          "stream_mb": 1590.86
+          "mmap_s": 4.707,
+          "mmap_mb": 2056.65,
+          "stream_s": 6.826,
+          "stream_mb": 1712.65
         }
       },
       "hifi_meta": {
         "1t": {
           "eq_4tsv": true,
-          "mmap_s": 13.007,
-          "mmap_mb": 1698.16,
-          "stream_s": 17.24,
-          "stream_mb": 779.13
+          "mmap_s": 9.894,
+          "mmap_mb": 1700.05,
+          "stream_s": 12.275,
+          "stream_mb": 778.44
         },
         "16t": {
           "eq_4tsv": true,
-          "mmap_s": 3.326,
-          "mmap_mb": 1895.09,
-          "stream_s": 6.281,
-          "stream_mb": 1044.53
+          "mmap_s": 2.202,
+          "mmap_mb": 1926.74,
+          "stream_s": 3.212,
+          "stream_mb": 1098.29
         }
       },
       "all_eq": true
@@ -151,7 +152,7 @@
     }
   },
   "enospc_forced_spill_and_as256": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "enospc_forced_spill_efbig": {
       "rc": 2,
       "leftover_tsvs": [],
@@ -529,136 +530,603 @@
       "UNCHANGED \u2014 Unscored complex clinical low-depth call volume remained flat vs v0.4.0 (~70-80 called species on the two highest-volume runs, ~40% under 50 estimated reads, vs <10 for Sylph)."
     ]
   },
-  "v070_v3qd_and_pargz_8500": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "binary_sha256_new_zng": "ed141cced24f988b5f58ebad534466f8d5080ed2cc6557969699cf1995c09918",
-    "binary_sha256_old_zng": "e061feff100087b8bdc6f51cfb12394b7ea605cf17e9cc757d3775e3a7a95dcb",
-    "st_dev_qd": 19,
-    "st_dev_sd": 19,
-    "v3_qd_d6331_hifi": {
-      "v070_zlib_mmap": {
-        "wall_s": 207.11,
-        "vmhwm_mb": 24988.07,
-        "vmhwm_gib": 24.4024,
-        "n_species": 14,
-        "em_converged": true,
-        "h4": [
-          "5e7c77fab01bda17206cf5703abef576bb0d939b0de5048b3776826b4f2d6ca9",
-          "647a399f45d60514ebcd79f86c6d5bd5c6a4ea9f5b96b3e1441b55539927ada5",
-          "5a0c8f5a9c9bd1ca529f62847325e2518f4d0ceafd96da3295ddcd1587a34b10",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+  "v080_4way_8500": {
+    "D6300": {
+      "item": "D6300",
+      "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_vzng": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_lz": "be4d1514761e3fd98fd602bee461d4fcf9b885141ca37cec06fafaa7cf00955e",
+      "binary_sha256_v070_lz": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+      "binary_sha256_v040_lz": "95694973dc84b8639f093c4ffc891ee00bd255301a9ba2232f0d4c510c698dff",
+      "probe": {
+        "path": "bb8500_D6300.lit",
+        "st_dev": 19,
+        "size_bytes": 48775760312,
+        "rss_before_kb": 13692,
+        "rss_after_kb": 15740,
+        "delta_mb": 2.0
       },
-      "v070_zlib_stream": {
-        "wall_s": 456.724,
-        "vmhwm_mb": 1724.84,
-        "vmhwm_gib": 1.6844,
-        "n_species": 14,
-        "em_converged": true,
-        "h4": [
-          "5e7c77fab01bda17206cf5703abef576bb0d939b0de5048b3776826b4f2d6ca9",
-          "647a399f45d60514ebcd79f86c6d5bd5c6a4ea9f5b96b3e1441b55539927ada5",
-          "5a0c8f5a9c9bd1ca529f62847325e2518f4d0ceafd96da3295ddcd1587a34b10",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
-      },
-      "v070_zng_stream": {
-        "wall_s": 398.751,
-        "vmhwm_mb": 1749.54,
-        "vmhwm_gib": 1.7085,
-        "n_species": 14,
-        "em_converged": true,
-        "h4": [
-          "5e7c77fab01bda17206cf5703abef576bb0d939b0de5048b3776826b4f2d6ca9",
-          "647a399f45d60514ebcd79f86c6d5bd5c6a4ea9f5b96b3e1441b55539927ada5",
-          "5a0c8f5a9c9bd1ca529f62847325e2518f4d0ceafd96da3295ddcd1587a34b10",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
-      },
-      "cmp_s_mmap_vs_stream": true
+      "runs": {
+        "mmap": {
+          "v040_lz": {
+            "wall_s": 88.45,
+            "vmhwm_mb": 47550.36,
+            "vmhwm_gib": 46.4359,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "9d34543ba27347a4e39413a7939fcd73430b17222769a27080c2693994895923",
+              "strains.tsv": "78aa15985a1ba05a9f90734e69144d9a3788c6fe202ff24d97d2004cf554e7a3",
+              "taxonomy.tsv": "71756a6d9436a9ceb17c911e4afc8396f95eda09f2c28b4a5180fa7ea03e8117",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 90.869,
+            "vmhwm_mb": 47448.19,
+            "vmhwm_gib": 46.3361,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "f7bb853847c567f52cc2705be19ae18cfd3234a0ac8929a77e8e40eb5f34472b",
+              "strains.tsv": "b0d2b1d8cd58f42d8c06d7eece1cab4fd08727cab24d56a2abb6d86b15c731b1",
+              "taxonomy.tsv": "221f9d0c2c6a9e4f1a095fc0b4981310902ace3ea0105845ab71531a75833f5f",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 71.737,
+            "vmhwm_mb": 47466.68,
+            "vmhwm_gib": 46.3542,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "dabce1efda4e30d5bd8c96dd328cfec385f7c080f0018cf2002ffa3be7669deb",
+              "strains.tsv": "3334e0b0201f6d500bb7476ce31edb3b78c9dd475ea63e05c0bcdc288213c881",
+              "taxonomy.tsv": "e378ab78a27bdaab931ec0c6b96bda769bcaa63ecfe14f482255858bad994855",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 65.691,
+            "vmhwm_mb": 47462.68,
+            "vmhwm_gib": 46.3503,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "dabce1efda4e30d5bd8c96dd328cfec385f7c080f0018cf2002ffa3be7669deb",
+              "strains.tsv": "3334e0b0201f6d500bb7476ce31edb3b78c9dd475ea63e05c0bcdc288213c881",
+              "taxonomy.tsv": "e378ab78a27bdaab931ec0c6b96bda769bcaa63ecfe14f482255858bad994855",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        },
+        "stream": {
+          "v040_lz": {
+            "wall_s": 105.387,
+            "vmhwm_mb": 2475.07,
+            "vmhwm_gib": 2.4171,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "9d34543ba27347a4e39413a7939fcd73430b17222769a27080c2693994895923",
+              "strains.tsv": "78aa15985a1ba05a9f90734e69144d9a3788c6fe202ff24d97d2004cf554e7a3",
+              "taxonomy.tsv": "71756a6d9436a9ceb17c911e4afc8396f95eda09f2c28b4a5180fa7ea03e8117",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 95.861,
+            "vmhwm_mb": 1296.33,
+            "vmhwm_gib": 1.2659,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "f7bb853847c567f52cc2705be19ae18cfd3234a0ac8929a77e8e40eb5f34472b",
+              "strains.tsv": "b0d2b1d8cd58f42d8c06d7eece1cab4fd08727cab24d56a2abb6d86b15c731b1",
+              "taxonomy.tsv": "221f9d0c2c6a9e4f1a095fc0b4981310902ace3ea0105845ab71531a75833f5f",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 79.888,
+            "vmhwm_mb": 1404.73,
+            "vmhwm_gib": 1.3718,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "dabce1efda4e30d5bd8c96dd328cfec385f7c080f0018cf2002ffa3be7669deb",
+              "strains.tsv": "3334e0b0201f6d500bb7476ce31edb3b78c9dd475ea63e05c0bcdc288213c881",
+              "taxonomy.tsv": "e378ab78a27bdaab931ec0c6b96bda769bcaa63ecfe14f482255858bad994855",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 82.251,
+            "vmhwm_mb": 1401.94,
+            "vmhwm_gib": 1.3691,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "dabce1efda4e30d5bd8c96dd328cfec385f7c080f0018cf2002ffa3be7669deb",
+              "strains.tsv": "3334e0b0201f6d500bb7476ce31edb3b78c9dd475ea63e05c0bcdc288213c881",
+              "taxonomy.tsv": "e378ab78a27bdaab931ec0c6b96bda769bcaa63ecfe14f482255858bad994855",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        }
+      }
     },
-    "marine_sr_s0_pargz": {
-      "v060_zlib_stream": {
-        "wall_s": 211.09,
-        "vmhwm_mb": 1319.15,
-        "vmhwm_gib": 1.2882,
-        "n_species": 224,
-        "em_converged": true,
-        "h4": [
-          "23d99904111563c4692ec7e1735b23292575f57391d99e5e4135b4955f34f38c",
-          "3a424e1f7eeb083b31106b9388dbd0cdd8e3bb8f11133459b882021ec7137a04",
-          "fc6829f0d1cbf37125721708436957bdfbdcc742e8e77dc0d5f5de545e7936e7",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+    "strain_lr_s0": {
+      "item": "strain_lr_s0",
+      "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_vzng": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_lz": "be4d1514761e3fd98fd602bee461d4fcf9b885141ca37cec06fafaa7cf00955e",
+      "binary_sha256_v070_lz": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+      "binary_sha256_v040_lz": "95694973dc84b8639f093c4ffc891ee00bd255301a9ba2232f0d4c510c698dff",
+      "probe": {
+        "path": "bb8500_strain_lr_s0.lit",
+        "st_dev": 19,
+        "size_bytes": 48775760312,
+        "rss_before_kb": 13676,
+        "rss_after_kb": 15724,
+        "delta_mb": 2.0
       },
-      "v070_zlib_stream": {
-        "wall_s": 160.776,
-        "vmhwm_mb": 1483.43,
-        "vmhwm_gib": 1.4487,
-        "n_species": 224,
-        "em_converged": true,
-        "h4": [
-          "f2947551eb12239b757bd4ee12a84e8d393016d87a50b0ba3d95f94116e165ee",
-          "2cba8466efeebdad984abed296c2ded013fad34c649bc1fe27d8b4672f707507",
-          "d0c6cff89c5af3206b15bbe8f1ed9acb052e13ec924b362558647ff090db3b7f",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+      "runs": {
+        "mmap": {
+          "v040_lz": {
+            "wall_s": 21.024,
+            "vmhwm_mb": 46924.38,
+            "vmhwm_gib": 45.8246,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "32e3623ba1d4b178d65aefb53a44bb4e274f570fc158ec8468c1240871097e3d",
+              "strains.tsv": "4f2ba667918fcb65b8c86df44293c63f31ed7d3a93e0a23be6f0f8150c0cfb04",
+              "taxonomy.tsv": "f8e4ed74d59a8af4535b60371f4c832bc1897cf4d3d521e9fc4dd77b7d7fbb7b",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 21.324,
+            "vmhwm_mb": 46778.54,
+            "vmhwm_gib": 45.6822,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "d801abba639665212ca5f4682404907573a39d0cf785361d6cb86953a8babbaf",
+              "strains.tsv": "134dc188ab46e0ac0c183f3dcb739f6b52b2d25f0fd46f42b67852d4e4dfce17",
+              "taxonomy.tsv": "b4a72a761f9573451342253644ace8a37a93a37f0a0aa81f39ff86c9208bdcf5",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 18.816,
+            "vmhwm_mb": 46783.25,
+            "vmhwm_gib": 45.6868,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "076f0b31e61e3d903ce05dfef4e55c1662623e2cb2fcb088f914464a19968892",
+              "strains.tsv": "257bd72ea36509aa0c31be349891d54181587dc7b49b7ec933fb10422ccd693e",
+              "taxonomy.tsv": "a63248f3d136c4564bcf90f43dcc29aa1689c82ff0496fb936ec177b5130bea4",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 16.221,
+            "vmhwm_mb": 46784.39,
+            "vmhwm_gib": 45.6879,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "076f0b31e61e3d903ce05dfef4e55c1662623e2cb2fcb088f914464a19968892",
+              "strains.tsv": "257bd72ea36509aa0c31be349891d54181587dc7b49b7ec933fb10422ccd693e",
+              "taxonomy.tsv": "a63248f3d136c4564bcf90f43dcc29aa1689c82ff0496fb936ec177b5130bea4",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        },
+        "stream": {
+          "v040_lz": {
+            "wall_s": 33.021,
+            "vmhwm_mb": 1600.76,
+            "vmhwm_gib": 1.5632,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "32e3623ba1d4b178d65aefb53a44bb4e274f570fc158ec8468c1240871097e3d",
+              "strains.tsv": "4f2ba667918fcb65b8c86df44293c63f31ed7d3a93e0a23be6f0f8150c0cfb04",
+              "taxonomy.tsv": "f8e4ed74d59a8af4535b60371f4c832bc1897cf4d3d521e9fc4dd77b7d7fbb7b",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 37.796,
+            "vmhwm_mb": 1207.26,
+            "vmhwm_gib": 1.179,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "d801abba639665212ca5f4682404907573a39d0cf785361d6cb86953a8babbaf",
+              "strains.tsv": "134dc188ab46e0ac0c183f3dcb739f6b52b2d25f0fd46f42b67852d4e4dfce17",
+              "taxonomy.tsv": "b4a72a761f9573451342253644ace8a37a93a37f0a0aa81f39ff86c9208bdcf5",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 30.902,
+            "vmhwm_mb": 1286.48,
+            "vmhwm_gib": 1.2563,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "076f0b31e61e3d903ce05dfef4e55c1662623e2cb2fcb088f914464a19968892",
+              "strains.tsv": "257bd72ea36509aa0c31be349891d54181587dc7b49b7ec933fb10422ccd693e",
+              "taxonomy.tsv": "a63248f3d136c4564bcf90f43dcc29aa1689c82ff0496fb936ec177b5130bea4",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 25.001,
+            "vmhwm_mb": 1294.27,
+            "vmhwm_gib": 1.2639,
+            "n_species": 11,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "076f0b31e61e3d903ce05dfef4e55c1662623e2cb2fcb088f914464a19968892",
+              "strains.tsv": "257bd72ea36509aa0c31be349891d54181587dc7b49b7ec933fb10422ccd693e",
+              "taxonomy.tsv": "a63248f3d136c4564bcf90f43dcc29aa1689c82ff0496fb936ec177b5130bea4",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        }
+      }
+    },
+    "marine_sr_s0": {
+      "item": "marine_sr_s0",
+      "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_vzng": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_lz": "be4d1514761e3fd98fd602bee461d4fcf9b885141ca37cec06fafaa7cf00955e",
+      "binary_sha256_v070_lz": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+      "binary_sha256_v040_lz": "95694973dc84b8639f093c4ffc891ee00bd255301a9ba2232f0d4c510c698dff",
+      "probe": {
+        "path": "bb8500_marine_sr_s0.lit",
+        "st_dev": 19,
+        "size_bytes": 48775760312,
+        "rss_before_kb": 13660,
+        "rss_after_kb": 15708,
+        "delta_mb": 2.0
       },
-      "v060_zng_stream": {
-        "wall_s": 184.035,
-        "vmhwm_mb": 1345.19,
-        "vmhwm_gib": 1.3137,
-        "n_species": 224,
-        "em_converged": true,
-        "h4": [
-          "23d99904111563c4692ec7e1735b23292575f57391d99e5e4135b4955f34f38c",
-          "3a424e1f7eeb083b31106b9388dbd0cdd8e3bb8f11133459b882021ec7137a04",
-          "fc6829f0d1cbf37125721708436957bdfbdcc742e8e77dc0d5f5de545e7936e7",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+      "runs": {
+        "mmap": {
+          "v040_lz": {
+            "wall_s": 118.61,
+            "vmhwm_mb": 47797.98,
+            "vmhwm_gib": 46.6777,
+            "n_species": 221,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "1a4984fee2a521986bc8c8bc178b5eb2a5fcd55202766388b88cc10526ba26c3",
+              "strains.tsv": "90c2fefbfe1bac2264ca61401209b0cd6de0013d04da8b4539c218fdf3f9cf87",
+              "taxonomy.tsv": "53b83a03c5cfd29d6a9eeae485f3d432878682b97765db7368e212af6bc369a9",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 122.784,
+            "vmhwm_mb": 47721.69,
+            "vmhwm_gib": 46.6032,
+            "n_species": 224,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "f2947551eb12239b757bd4ee12a84e8d393016d87a50b0ba3d95f94116e165ee",
+              "strains.tsv": "2cba8466efeebdad984abed296c2ded013fad34c649bc1fe27d8b4672f707507",
+              "taxonomy.tsv": "d0c6cff89c5af3206b15bbe8f1ed9acb052e13ec924b362558647ff090db3b7f",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 80.711,
+            "vmhwm_mb": 47760.13,
+            "vmhwm_gib": 46.6408,
+            "n_species": 224,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "01df21f5606b49cc0fd97d8fbf4cd1ec8dd475dc42b08dc9a4af8b98a6b978ff",
+              "strains.tsv": "0f61dbb29d34f1a3f0a8697dfec2cdddb96ea1e94578982feb15d6e5a89b22e7",
+              "taxonomy.tsv": "52c22be2c6ab5c9ed1c547915a25e74dad5919d8a5715818b3918d056ee912e6",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 74.523,
+            "vmhwm_mb": 47761.48,
+            "vmhwm_gib": 46.6421,
+            "n_species": 224,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "01df21f5606b49cc0fd97d8fbf4cd1ec8dd475dc42b08dc9a4af8b98a6b978ff",
+              "strains.tsv": "0f61dbb29d34f1a3f0a8697dfec2cdddb96ea1e94578982feb15d6e5a89b22e7",
+              "taxonomy.tsv": "52c22be2c6ab5c9ed1c547915a25e74dad5919d8a5715818b3918d056ee912e6",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        },
+        "stream": {
+          "v040_lz": {
+            "wall_s": 163.047,
+            "vmhwm_mb": 1877.84,
+            "vmhwm_gib": 1.8338,
+            "n_species": 221,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "1a4984fee2a521986bc8c8bc178b5eb2a5fcd55202766388b88cc10526ba26c3",
+              "strains.tsv": "90c2fefbfe1bac2264ca61401209b0cd6de0013d04da8b4539c218fdf3f9cf87",
+              "taxonomy.tsv": "53b83a03c5cfd29d6a9eeae485f3d432878682b97765db7368e212af6bc369a9",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 170.867,
+            "vmhwm_mb": 1487.76,
+            "vmhwm_gib": 1.4529,
+            "n_species": 224,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "f2947551eb12239b757bd4ee12a84e8d393016d87a50b0ba3d95f94116e165ee",
+              "strains.tsv": "2cba8466efeebdad984abed296c2ded013fad34c649bc1fe27d8b4672f707507",
+              "taxonomy.tsv": "d0c6cff89c5af3206b15bbe8f1ed9acb052e13ec924b362558647ff090db3b7f",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 101.664,
+            "vmhwm_mb": 1595.03,
+            "vmhwm_gib": 1.5576,
+            "n_species": 224,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "01df21f5606b49cc0fd97d8fbf4cd1ec8dd475dc42b08dc9a4af8b98a6b978ff",
+              "strains.tsv": "0f61dbb29d34f1a3f0a8697dfec2cdddb96ea1e94578982feb15d6e5a89b22e7",
+              "taxonomy.tsv": "52c22be2c6ab5c9ed1c547915a25e74dad5919d8a5715818b3918d056ee912e6",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 92.569,
+            "vmhwm_mb": 1534.57,
+            "vmhwm_gib": 1.4986,
+            "n_species": 224,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "01df21f5606b49cc0fd97d8fbf4cd1ec8dd475dc42b08dc9a4af8b98a6b978ff",
+              "strains.tsv": "0f61dbb29d34f1a3f0a8697dfec2cdddb96ea1e94578982feb15d6e5a89b22e7",
+              "taxonomy.tsv": "52c22be2c6ab5c9ed1c547915a25e74dad5919d8a5715818b3918d056ee912e6",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        }
+      }
+    },
+    "d6331_hifi": {
+      "item": "d6331_hifi",
+      "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_vzng": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+      "binary_sha256_v080_lz": "be4d1514761e3fd98fd602bee461d4fcf9b885141ca37cec06fafaa7cf00955e",
+      "binary_sha256_v070_lz": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+      "binary_sha256_v040_lz": "95694973dc84b8639f093c4ffc891ee00bd255301a9ba2232f0d4c510c698dff",
+      "probe": {
+        "path": "bb8500_d6331_hifi.lit",
+        "st_dev": 19,
+        "size_bytes": 48775760312,
+        "rss_before_kb": 13648,
+        "rss_after_kb": 15696,
+        "delta_mb": 2.0
       },
-      "v070_zng_stream": {
-        "wall_s": 161.195,
-        "vmhwm_mb": 1496.59,
-        "vmhwm_gib": 1.4615,
-        "n_species": 224,
+      "runs": {
+        "mmap": {
+          "v040_lz": {
+            "wall_s": 183.102,
+            "vmhwm_mb": 47335.02,
+            "vmhwm_gib": 46.2256,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "6bc88eee867ff24acd9e58e22b2c6eba0e40dc60c91739bde6e74dcbe756529c",
+              "strains.tsv": "316bfb18fe95c914c883096bc569948ddecbb11d001c283f642399d35fee0403",
+              "taxonomy.tsv": "f5836a0fb07f3c5e95ccff7c04f6fa5cbd37558cb367f0db96a7e0b668785077",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 180.638,
+            "vmhwm_mb": 47279.61,
+            "vmhwm_gib": 46.1715,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "60dca17213553cc65467585b95602760f7c537214ee76dac7904c4bdf4d23418",
+              "strains.tsv": "bd0ba328ce428429d9efbcc0ad88b6c086e24981d542c5cafbaecd6a6ec4c315",
+              "taxonomy.tsv": "65985a8fa5f8a38c10839be0b2e0240cf4d06a1d1c06c406c690f01ca37cfd70",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 178.008,
+            "vmhwm_mb": 47368.3,
+            "vmhwm_gib": 46.2581,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "15eec500a7e6fd2442be312b64d15f3751fe5e6da892d6525a873ecfb1d17f96",
+              "strains.tsv": "2b6a9144aee919607d1ea464a718a804cae3b56377246d1bbb4a3d3f62be8b37",
+              "taxonomy.tsv": "8c279a8163a8b5f564935687a772c9788f2066b29e0eb01373b653c9df39bc2a",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 140.71,
+            "vmhwm_mb": 47379.52,
+            "vmhwm_gib": 46.2691,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "15eec500a7e6fd2442be312b64d15f3751fe5e6da892d6525a873ecfb1d17f96",
+              "strains.tsv": "2b6a9144aee919607d1ea464a718a804cae3b56377246d1bbb4a3d3f62be8b37",
+              "taxonomy.tsv": "8c279a8163a8b5f564935687a772c9788f2066b29e0eb01373b653c9df39bc2a",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        },
+        "stream": {
+          "v040_lz": {
+            "wall_s": 622.649,
+            "vmhwm_mb": 11101.01,
+            "vmhwm_gib": 10.8408,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "6bc88eee867ff24acd9e58e22b2c6eba0e40dc60c91739bde6e74dcbe756529c",
+              "strains.tsv": "316bfb18fe95c914c883096bc569948ddecbb11d001c283f642399d35fee0403",
+              "taxonomy.tsv": "f5836a0fb07f3c5e95ccff7c04f6fa5cbd37558cb367f0db96a7e0b668785077",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v070_lz": {
+            "wall_s": 330.719,
+            "vmhwm_mb": 1438.15,
+            "vmhwm_gib": 1.4044,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "60dca17213553cc65467585b95602760f7c537214ee76dac7904c4bdf4d23418",
+              "strains.tsv": "bd0ba328ce428429d9efbcc0ad88b6c086e24981d542c5cafbaecd6a6ec4c315",
+              "taxonomy.tsv": "65985a8fa5f8a38c10839be0b2e0240cf4d06a1d1c06c406c690f01ca37cfd70",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_lz": {
+            "wall_s": 294.013,
+            "vmhwm_mb": 1581.46,
+            "vmhwm_gib": 1.5444,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "15eec500a7e6fd2442be312b64d15f3751fe5e6da892d6525a873ecfb1d17f96",
+              "strains.tsv": "2b6a9144aee919607d1ea464a718a804cae3b56377246d1bbb4a3d3f62be8b37",
+              "taxonomy.tsv": "8c279a8163a8b5f564935687a772c9788f2066b29e0eb01373b653c9df39bc2a",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "v080_vzng": {
+            "wall_s": 222.779,
+            "vmhwm_mb": 1531.08,
+            "vmhwm_gib": 1.4952,
+            "n_species": 15,
+            "em_converged": true,
+            "h4": {
+              "species.tsv": "15eec500a7e6fd2442be312b64d15f3751fe5e6da892d6525a873ecfb1d17f96",
+              "strains.tsv": "2b6a9144aee919607d1ea464a718a804cae3b56377246d1bbb4a3d3f62be8b37",
+              "taxonomy.tsv": "8c279a8163a8b5f564935687a772c9788f2066b29e0eb01373b653c9df39bc2a",
+              "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+            }
+          },
+          "cmp_s_lz_eq_vzng": true
+        }
+      }
+    }
+  },
+  "v080_v3qd_hifi_8500": {
+    "item": "v3qd_hifi",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+    "binary_sha256_v080_vzng": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+    "binary_sha256_v080_lz": "be4d1514761e3fd98fd602bee461d4fcf9b885141ca37cec06fafaa7cf00955e",
+    "binary_sha256_v070_lz": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256_v040_lz": "95694973dc84b8639f093c4ffc891ee00bd255301a9ba2232f0d4c510c698dff",
+    "probe": {
+      "path": "bb8500_v3_qd.lit",
+      "st_dev": 19,
+      "size_bytes": 25301405424,
+      "rss_before_kb": 13656,
+      "rss_after_kb": 15720,
+      "delta_mb": 2.02
+    },
+    "v3_qd_d6331_hifi": {
+      "v080_vzng_mmap": {
+        "wall_s": 149.891,
+        "vmhwm_mb": 25033.82,
+        "vmhwm_gib": 24.4471,
+        "n_species": 14,
         "em_converged": true,
-        "h4": [
-          "f2947551eb12239b757bd4ee12a84e8d393016d87a50b0ba3d95f94116e165ee",
-          "2cba8466efeebdad984abed296c2ded013fad34c649bc1fe27d8b4672f707507",
-          "d0c6cff89c5af3206b15bbe8f1ed9acb052e13ec924b362558647ff090db3b7f",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+        "h4": {
+          "species.tsv": "a849891e09d72bef1a8272440685748bf878ec3d9f850f4b141232b549c36e85",
+          "strains.tsv": "da2d9db10832433488af8e2dd8df32a12d6ef09d75221db6afe6d2683bef1870",
+          "taxonomy.tsv": "59a676310eeaf95a4ce9cd2d8ad4375c34320e015457d98f54297ced9f223d44",
+          "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        }
       },
-      "cmp_s_all4": false
+      "v080_vzng_stream": {
+        "wall_s": 300.109,
+        "vmhwm_mb": 1816.2,
+        "vmhwm_gib": 1.7736,
+        "n_species": 14,
+        "em_converged": true,
+        "h4": {
+          "species.tsv": "a849891e09d72bef1a8272440685748bf878ec3d9f850f4b141232b549c36e85",
+          "strains.tsv": "da2d9db10832433488af8e2dd8df32a12d6ef09d75221db6afe6d2683bef1870",
+          "taxonomy.tsv": "59a676310eeaf95a4ce9cd2d8ad4375c34320e015457d98f54297ced9f223d44",
+          "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        }
+      },
+      "v080_lz_stream": {
+        "wall_s": 383.649,
+        "vmhwm_mb": 1844.39,
+        "vmhwm_gib": 1.8012,
+        "n_species": 14,
+        "em_converged": true,
+        "h4": {
+          "species.tsv": "a849891e09d72bef1a8272440685748bf878ec3d9f850f4b141232b549c36e85",
+          "strains.tsv": "da2d9db10832433488af8e2dd8df32a12d6ef09d75221db6afe6d2683bef1870",
+          "taxonomy.tsv": "59a676310eeaf95a4ce9cd2d8ad4375c34320e015457d98f54297ced9f223d44",
+          "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        }
+      },
+      "cmp_s_all3": true
     },
     "v3_qd_rrna_stream": {
       "mmap": {
-        "wall_s": 2.144,
-        "vmhwm_mb": 2226.03,
-        "vmhwm_gib": 2.1739,
+        "wall_s": 0.983,
+        "vmhwm_mb": 2244.14,
+        "vmhwm_gib": 2.1915,
         "n_species": 0,
         "em_converged": true,
-        "h4": [
-          "83cca28327eadc06d956e532f4c93ee44719353c2fcdbaf6f30a09b6d327b6dc",
-          "a06eead3bc05fc30b888b87c158065e9ef3de3928c31b368f8a6bf9384356677",
-          "daf3b378b3bd4e8eda13f9c6d94656ca54327cfd7eae9af0e63789c51d3ca824",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+        "h4": {
+          "species.tsv": "83cca28327eadc06d956e532f4c93ee44719353c2fcdbaf6f30a09b6d327b6dc",
+          "strains.tsv": "a06eead3bc05fc30b888b87c158065e9ef3de3928c31b368f8a6bf9384356677",
+          "taxonomy.tsv": "daf3b378b3bd4e8eda13f9c6d94656ca54327cfd7eae9af0e63789c51d3ca824",
+          "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        }
       },
       "stream": {
-        "wall_s": 1.707,
-        "vmhwm_mb": 692.21,
-        "vmhwm_gib": 0.676,
+        "wall_s": 1.489,
+        "vmhwm_mb": 693.2,
+        "vmhwm_gib": 0.677,
         "n_species": 0,
         "em_converged": true,
-        "h4": [
-          "83cca28327eadc06d956e532f4c93ee44719353c2fcdbaf6f30a09b6d327b6dc",
-          "a06eead3bc05fc30b888b87c158065e9ef3de3928c31b368f8a6bf9384356677",
-          "daf3b378b3bd4e8eda13f9c6d94656ca54327cfd7eae9af0e63789c51d3ca824",
-          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
-        ]
+        "h4": {
+          "species.tsv": "83cca28327eadc06d956e532f4c93ee44719353c2fcdbaf6f30a09b6d327b6dc",
+          "strains.tsv": "a06eead3bc05fc30b888b87c158065e9ef3de3928c31b368f8a6bf9384356677",
+          "taxonomy.tsv": "daf3b378b3bd4e8eda13f9c6d94656ca54327cfd7eae9af0e63789c51d3ca824",
+          "amr.tsv": "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        }
       },
       "eq": true
     }
@@ -945,101 +1413,101 @@
     }
   },
   "paired_builds_v041_vs_v050": {
-    "v031_sha": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "v032_sha": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "v031_sha": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "v032_sha": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "builds": {
       "c_neoformans_18p9Mb": {
         "v031_wall_s": [
-          1.03,
-          1.02,
-          1.5
+          1.25,
+          1.27,
+          1.29
         ],
         "v031_peak_rss_mb": [
-          123.5,
-          123.84,
-          121.83
+          123.63,
+          134.07,
+          122.41
         ],
         "v032_wall_s": [
-          1.01,
-          1.09,
-          1.08
+          1.34,
+          1.25,
+          1.36
         ],
         "v032_peak_rss_mb": [
-          122.58,
-          123.66,
-          123.43
+          122.02,
+          121.38,
+          122.12
         ],
         "v031_size_bytes": 33462320,
         "v032_size_bytes": 33462320
       },
       "dev30": {
         "v031_wall_s": [
-          17.8,
-          17.78,
-          18.21
+          20.76,
+          19.51,
+          19.31
         ],
         "v031_peak_rss_mb": [
-          973.79,
-          974.96,
-          968.5
+          976.11,
+          974.94,
+          977.27
         ],
         "v032_wall_s": [
-          17.59,
-          18.67,
-          18.25
+          14.72,
+          14.78,
+          14.2
         ],
         "v032_peak_rss_mb": [
-          980.67,
-          961.41,
-          964.09
+          979.44,
+          966.02,
+          975.56
         ],
         "v031_size_bytes": 709102352,
         "v032_size_bytes": 709102352
       },
       "core305": {
         "v031_wall_s": [
-          36.35,
-          34.12,
-          33.75
+          35.63,
+          35.16,
+          33.95
         ],
         "v031_peak_rss_mb": [
-          1838.79,
-          1876.1,
-          1875.36
+          1849.72,
+          1861.49,
+          1852.03
         ],
         "v032_wall_s": [
-          36.53,
-          33.09,
-          33.1
+          29.99,
+          30.26,
+          28.27
         ],
         "v032_peak_rss_mb": [
-          1879.8,
-          1860.07,
-          1842.05
+          1847.74,
+          1853.61,
+          1876.65
         ],
         "v031_size_bytes": 1687189664,
         "v032_size_bytes": 1687189664
       },
       "scale1005": {
         "v031_wall_s": [
-          108.34,
-          94.61,
-          92.41
+          91.09,
+          95.36,
+          96.88
         ],
         "v031_peak_rss_mb": [
-          1938.31,
-          1933.39,
-          1920.99
+          1937.44,
+          1951.38,
+          1936.76
         ],
         "v032_wall_s": [
-          95.21,
-          93.69,
-          94.76
+          86.35,
+          90.46,
+          87.45
         ],
         "v032_peak_rss_mb": [
-          1942.67,
-          1954.9,
-          1929.25
+          1958.7,
+          1955.35,
+          1965.95
         ],
         "v031_size_bytes": 5506469912,
         "v032_size_bytes": 5506469912
@@ -1047,14 +1515,14 @@
     }
   },
   "v050_extra_checks": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-    "v041_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "cli_version": "littoral 0.7.0",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+    "v041_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "cli_version": "littoral 0.8.0",
     "core305_v3_build": {
       "sd_bytes": 1687189664,
-      "sd_wall_s": 32.43,
+      "sd_wall_s": 24.06,
       "qd_bytes": 1136175728,
-      "qd_wall_s": 28.54,
+      "qd_wall_s": 24.74,
       "v2_bytes": 1694527136,
       "ratio_sd_over_qd": 1.485
     },
@@ -1100,7 +1568,7 @@
         "v3m_eq_v2m": true,
         "v3s_eq_v3m": true,
         "qdm_eq_qds": true,
-        "n_called_v3": 23,
+        "n_called_v3": 22,
         "n_amr_v3": 81,
         "amr_em_converged": true
       }
@@ -1136,48 +1604,48 @@
   },
   "v060_d6331_hifi_8500": {
     "v041_stream": {
-      "wall_s": 445.16,
-      "vmhwm_mb": 1259.77,
-      "vmhwm_gib": 1.23,
+      "wall_s": 309.97,
+      "vmhwm_mb": 1428.59,
+      "vmhwm_gib": 1.395,
       "spill_gb": 0.0,
       "n_species": 15,
       "em_converged": true
     },
     "v050_mmap": {
-      "wall_s": 231.63,
-      "vmhwm_mb": 47287.28,
-      "vmhwm_gib": 46.179,
+      "wall_s": 127.69,
+      "vmhwm_mb": 47388.19,
+      "vmhwm_gib": 46.278,
       "spill_gb": 0.0,
       "n_species": 15,
       "em_converged": true
     },
     "v050_stream": {
-      "wall_s": 391.35,
-      "vmhwm_mb": 1446.87,
-      "vmhwm_gib": 1.413,
+      "wall_s": 200.29,
+      "vmhwm_mb": 1507.09,
+      "vmhwm_gib": 1.472,
       "spill_gb": 0.0,
       "n_species": 15,
       "em_converged": true
     }
   },
   "v060_rc2_headlines": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-    "v050_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+    "v050_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "probes": {
       "305": {
         "path": "core305.lit",
         "st_dev": 19,
         "size_bytes": 1694527136,
-        "rss_before_kb": 13692,
-        "rss_after_kb": 15740,
+        "rss_before_kb": 13724,
+        "rss_after_kb": 15772,
         "delta_mb": 2.0
       },
       "2500": {
         "path": "bb2500.lit",
         "st_dev": 19,
         "size_bytes": 15259809184,
-        "rss_before_kb": 13724,
-        "rss_after_kb": 15772,
+        "rss_before_kb": 13688,
+        "rss_after_kb": 15736,
         "delta_mb": 2.0
       }
     },
@@ -1201,8 +1669,8 @@
           "f1": 1.0,
           "l1": 0.021513,
           "called": {
-            "GCF_003000615.1": 0.90488318,
-            "GCF_003288415.1": 0.0886682
+            "GCF_003000615.1": 0.90543258,
+            "GCF_003288415.1": 0.08872203
           }
         }
       },
@@ -1534,7 +2002,7 @@
       }
     ],
     "enospc_and_as256": {
-      "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+      "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
       "enospc_forced_spill_efbig": {
         "rc": 2,
         "leftover_tsvs": [],
@@ -1562,32 +2030,32 @@
     "SRR23926897": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 7.4
+      "wall_s": 3.26
     },
     "SRR23926888": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 6.75
+      "wall_s": 3.36
     },
     "zymo_d6306_ont_16s": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 21.92
+      "wall_s": 6.76
     },
     "amplicon_16s_ERR14714122": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 20.86
+      "wall_s": 10.42
     },
     "trap_null_50k": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 2.25
+      "wall_s": 1.48
     },
     "amplicon_its2_SRR40811401": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 4.4
+      "wall_s": 2.55
     }
   },
   "v050_tg_8500_syn": {
@@ -1600,11 +2068,11 @@
       "n_amr": 0
     },
     "syn_pa_4x500_1k_primer": {
-      "n_species": 1,
+      "n_species": 0,
       "n_amr": 0
     },
     "syn_ec_4x1500_1k_primer": {
-      "n_species": 1,
+      "n_species": 0,
       "n_amr": 0
     },
     "syn_ec_4x1500_1k_tiled": {
@@ -1612,49 +2080,48 @@
       "n_amr": 0
     },
     "syn_ec_7x500_5k_primer": {
-      "n_species": 1,
+      "n_species": 0,
       "n_amr": 0
     }
   },
   "cami2_strain_madness_f1": {
-    "binary_sha256_new": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "samples": {
       "strain_sr_s0": {
-        "n_truth": 20,
-        "v0.6.0": {
-          "tp": 10,
-          "fp": 7,
-          "fn": 10,
-          "f1": 0.540541
-        },
         "v0.7.0": {
           "tp": 10,
           "fp": 7,
           "fn": 10,
           "f1": 0.540541
-        }
+        },
+        "v0.8.0": {
+          "tp": 10,
+          "fp": 7,
+          "fn": 10,
+          "f1": 0.540541
+        },
+        "called_taxids_identical": true
       },
       "strain_sr_s1": {
-        "n_truth": 20,
-        "v0.6.0": {
-          "tp": 11,
-          "fp": 10,
-          "fn": 9,
-          "f1": 0.536585
-        },
         "v0.7.0": {
           "tp": 11,
           "fp": 10,
           "fn": 9,
           "f1": 0.536585
-        }
+        },
+        "v0.8.0": {
+          "tp": 11,
+          "fp": 10,
+          "fn": 9,
+          "f1": 0.536585
+        },
+        "called_taxids_identical": true
       }
     }
   },
   "host_bias_2kb_and_vzv": {
-    "binary_sha256_new": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
-    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256_new": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
+    "binary_sha256_old": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "host_bias_2kb_curve": {
       "0pct": {
         "v032_bias": 0.0,
@@ -1751,13 +2218,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13636,
-        "rss_after_kb": 15708,
-        "delta_mb": 2.02
+        "rss_before_kb": 13668,
+        "rss_after_kb": 15748,
+        "delta_mb": 2.03
       },
       "v040_mmap": {
-        "wall_s": 86.619,
-        "vmhwm_mb": 47464.36,
+        "wall_s": 99.131,
+        "vmhwm_mb": 47489.66,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
@@ -1770,43 +2237,43 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 100.019,
-        "vmhwm_mb": 1122.95,
+        "wall_s": 95.273,
+        "vmhwm_mb": 1306.83,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 28,
         "em_kkt_gap": 9.3037e-14,
         "em_nats_gap": 7.7239e-07,
-        "spill_bytes": 527682188,
+        "spill_bytes": 527814507,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 84.143,
-        "vmhwm_mb": 47446.42,
+        "wall_s": 67.425,
+        "vmhwm_mb": 47461.21,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 28,
-        "em_kkt_gap": 9.3037e-14,
-        "em_nats_gap": 7.7239e-07,
+        "em_kkt_gap": 1.8874e-13,
+        "em_nats_gap": 1.5669e-06,
         "spill_bytes": 0,
         "index_mode": "mmap",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 96.725,
-        "vmhwm_mb": 1304.41,
+        "wall_s": 70.488,
+        "vmhwm_mb": 1431.59,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 28,
-        "em_kkt_gap": 9.3037e-14,
-        "em_nats_gap": 7.7239e-07,
-        "spill_bytes": 527726347,
+        "em_kkt_gap": 1.8874e-13,
+        "em_nats_gap": 1.5669e-06,
+        "spill_bytes": 532041379,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1818,13 +2285,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13684,
-        "rss_after_kb": 15732,
+        "rss_before_kb": 13680,
+        "rss_after_kb": 15728,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 128.13,
-        "vmhwm_mb": 47674.35,
+        "wall_s": 128.02,
+        "vmhwm_mb": 47721.79,
         "cg_mb": null,
         "n_called_species": 224,
         "em_converged": true,
@@ -1837,43 +2304,43 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 220.944,
-        "vmhwm_mb": 1346.88,
+        "wall_s": 172.941,
+        "vmhwm_mb": 1504.52,
         "cg_mb": null,
         "n_called_species": 224,
         "em_converged": true,
         "em_iterations": 52,
         "em_kkt_gap": 2.1982e-14,
         "em_nats_gap": 4.5984e-07,
-        "spill_bytes": 2243130504,
+        "spill_bytes": 2243193457,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 153.032,
-        "vmhwm_mb": 47737.98,
+        "wall_s": 93.485,
+        "vmhwm_mb": 47784.98,
         "cg_mb": null,
         "n_called_species": 224,
         "em_converged": true,
-        "em_iterations": 52,
-        "em_kkt_gap": 2.1982e-14,
-        "em_nats_gap": 4.5984e-07,
+        "em_iterations": 49,
+        "em_kkt_gap": 1.894e-12,
+        "em_nats_gap": 3.9621e-05,
         "spill_bytes": 0,
         "index_mode": "mmap",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 168.577,
-        "vmhwm_mb": 1488.17,
+        "wall_s": 94.659,
+        "vmhwm_mb": 1545.32,
         "cg_mb": null,
         "n_called_species": 224,
         "em_converged": true,
-        "em_iterations": 52,
-        "em_kkt_gap": 2.1982e-14,
-        "em_nats_gap": 4.5984e-07,
-        "spill_bytes": 2243208156,
+        "em_iterations": 49,
+        "em_kkt_gap": 1.894e-12,
+        "em_nats_gap": 3.9621e-05,
+        "spill_bytes": 2250233782,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1885,13 +2352,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13692,
-        "rss_after_kb": 15740,
+        "rss_before_kb": 13668,
+        "rss_after_kb": 15716,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 121.378,
-        "vmhwm_mb": 47741.53,
+        "wall_s": 144.916,
+        "vmhwm_mb": 47795.54,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
@@ -1904,43 +2371,43 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 182.462,
-        "vmhwm_mb": 1476.62,
+        "wall_s": 200.731,
+        "vmhwm_mb": 1644.9,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
         "em_iterations": 50,
         "em_kkt_gap": 2.7534e-14,
         "em_nats_gap": 5.8771e-07,
-        "spill_bytes": 2335911819,
+        "spill_bytes": 2335834774,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 138.2,
-        "vmhwm_mb": 47798.25,
+        "wall_s": 71.579,
+        "vmhwm_mb": 47838.99,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
-        "em_iterations": 50,
-        "em_kkt_gap": 2.7534e-14,
-        "em_nats_gap": 5.8771e-07,
+        "em_iterations": 49,
+        "em_kkt_gap": 3.7246e-11,
+        "em_nats_gap": 0.000795,
         "spill_bytes": 0,
         "index_mode": "mmap",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 160.954,
-        "vmhwm_mb": 1617.61,
+        "wall_s": 97.299,
+        "vmhwm_mb": 1718.09,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
-        "em_iterations": 50,
-        "em_kkt_gap": 2.7534e-14,
-        "em_nats_gap": 5.8771e-07,
-        "spill_bytes": 2335811088,
+        "em_iterations": 49,
+        "em_kkt_gap": 3.7246e-11,
+        "em_nats_gap": 0.000795,
+        "spill_bytes": 2342883133,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1952,13 +2419,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13716,
-        "rss_after_kb": 15764,
+        "rss_before_kb": 13744,
+        "rss_after_kb": 15792,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 48.725,
-        "vmhwm_mb": 46803.69,
+        "wall_s": 49.91,
+        "vmhwm_mb": 46810.64,
         "cg_mb": null,
         "n_called_species": 185,
         "em_converged": true,
@@ -1971,24 +2438,24 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 134.536,
-        "vmhwm_mb": 1220.74,
+        "wall_s": 100.208,
+        "vmhwm_mb": 1233.11,
         "cg_mb": null,
         "n_called_species": 185,
         "em_converged": true,
         "em_iterations": 48,
         "em_kkt_gap": 1.5159e-09,
         "em_nats_gap": 0.000398,
-        "spill_bytes": 2551580431,
+        "spill_bytes": 2551590319,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 56.894,
-        "vmhwm_mb": 46812.57,
+        "wall_s": 45.184,
+        "vmhwm_mb": 46810.7,
         "cg_mb": null,
-        "n_called_species": 185,
+        "n_called_species": 183,
         "em_converged": true,
         "em_iterations": 48,
         "em_kkt_gap": 1.5159e-09,
@@ -1999,15 +2466,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 104.361,
-        "vmhwm_mb": 1236.53,
+        "wall_s": 72.341,
+        "vmhwm_mb": 1312.6,
         "cg_mb": null,
-        "n_called_species": 185,
+        "n_called_species": 183,
         "em_converged": true,
         "em_iterations": 48,
         "em_kkt_gap": 1.5159e-09,
         "em_nats_gap": 0.000398,
-        "spill_bytes": 2551572838,
+        "spill_bytes": 2551719979,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -2019,13 +2486,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13704,
-        "rss_after_kb": 15752,
+        "rss_before_kb": 13712,
+        "rss_after_kb": 15760,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 101.354,
-        "vmhwm_mb": 48249.91,
+        "wall_s": 95.273,
+        "vmhwm_mb": 48304.99,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
@@ -2056,15 +2523,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 130.01,
-        "vmhwm_mb": 1249.29,
+        "wall_s": 106.938,
+        "vmhwm_mb": 1356.68,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
         "em_iterations": 21,
         "em_kkt_gap": 7.0388e-14,
         "em_nats_gap": 7.443e-07,
-        "spill_bytes": 1357722730,
+        "spill_bytes": 1358081590,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -2088,14 +2555,14 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 111.796,
-        "vmhwm_mb": 48291.75,
+        "wall_s": 73.76,
+        "vmhwm_mb": 48354.57,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
         "em_iterations": 21,
-        "em_kkt_gap": 7.0388e-14,
-        "em_nats_gap": 7.443e-07,
+        "em_kkt_gap": 4.8628e-14,
+        "em_nats_gap": 5.142e-07,
         "spill_bytes": 0,
         "index_mode": "mmap",
         "called_taxids": [
@@ -2120,15 +2587,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 123.248,
-        "vmhwm_mb": 1366.21,
+        "wall_s": 82.796,
+        "vmhwm_mb": 1418.95,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
         "em_iterations": 21,
-        "em_kkt_gap": 7.0388e-14,
-        "em_nats_gap": 7.443e-07,
-        "spill_bytes": 1358130875,
+        "em_kkt_gap": 4.8628e-14,
+        "em_nats_gap": 5.142e-07,
+        "spill_bytes": 1377605836,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -2158,13 +2625,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13688,
-        "rss_after_kb": 15736,
+        "rss_before_kb": 13664,
+        "rss_after_kb": 15712,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 84.691,
-        "vmhwm_mb": 48200.76,
+        "wall_s": 84.68,
+        "vmhwm_mb": 48235.62,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
@@ -2199,15 +2666,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 106.932,
-        "vmhwm_mb": 1203.8,
+        "wall_s": 103.819,
+        "vmhwm_mb": 1290.71,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
         "em_iterations": 19,
         "em_kkt_gap": 8.9222e-11,
         "em_nats_gap": 0.000939,
-        "spill_bytes": 1279760526,
+        "spill_bytes": 1279842437,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -2235,13 +2702,13 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 86.582,
-        "vmhwm_mb": 48236.53,
+        "wall_s": 72.389,
+        "vmhwm_mb": 48296.83,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
         "em_iterations": 19,
-        "em_kkt_gap": 8.9222e-11,
+        "em_kkt_gap": 8.9237e-11,
         "em_nats_gap": 0.000939,
         "spill_bytes": 0,
         "index_mode": "mmap",
@@ -2271,15 +2738,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 107.265,
-        "vmhwm_mb": 1222.2,
+        "wall_s": 87.279,
+        "vmhwm_mb": 1365.73,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
         "em_iterations": 19,
-        "em_kkt_gap": 8.9222e-11,
+        "em_kkt_gap": 8.9237e-11,
         "em_nats_gap": 0.000939,
-        "spill_bytes": 1279845026,
+        "spill_bytes": 1298220558,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -2313,13 +2780,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13692,
-        "rss_after_kb": 15740,
+        "rss_before_kb": 13688,
+        "rss_after_kb": 15736,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 23.634,
-        "vmhwm_mb": 46771.43,
+        "wall_s": 26.04,
+        "vmhwm_mb": 46779.77,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
@@ -2332,43 +2799,43 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 58.151,
-        "vmhwm_mb": 1204.16,
+        "wall_s": 46.591,
+        "vmhwm_mb": 1210.6,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 31,
         "em_kkt_gap": 1.1081e-09,
         "em_nats_gap": 0.000144,
-        "spill_bytes": 1055465672,
+        "spill_bytes": 1055516711,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 24.951,
-        "vmhwm_mb": 46779.92,
+        "wall_s": 22.175,
+        "vmhwm_mb": 46784.34,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 31,
-        "em_kkt_gap": 1.1081e-09,
-        "em_nats_gap": 0.000144,
+        "em_kkt_gap": 3.1558e-10,
+        "em_nats_gap": 4.1033e-05,
         "spill_bytes": 0,
         "index_mode": "mmap",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 43.367,
-        "vmhwm_mb": 1212.25,
+        "wall_s": 34.012,
+        "vmhwm_mb": 1294.07,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 31,
-        "em_kkt_gap": 1.1081e-09,
-        "em_nats_gap": 0.000144,
-        "spill_bytes": 1055488509,
+        "em_kkt_gap": 3.1558e-10,
+        "em_nats_gap": 4.1033e-05,
+        "spill_bytes": 1055977982,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -2376,13 +2843,13 @@
     }
   },
   "c2_bb2500_byte_identity": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "n_genomes": 2506,
     "sha_orig": "b61807498397cafcfb4d3badb60c8cbbf3cb30859ec0cb0d7271aba3dec25773",
     "sha_perm_rc_tax": "b61807498397cafcfb4d3badb60c8cbbf3cb30859ec0cb0d7271aba3dec25773",
     "lit_byte_eq": true,
-    "wall_orig_s": 261.04,
-    "wall_perm_s": 253.82,
+    "wall_orig_s": 243.08,
+    "wall_perm_s": 251.54,
     "size_bytes": 15006963544
   },
   "capacity_guards": {
@@ -2421,7 +2888,7 @@
     "primary_metrics": {
       "em_non_converged_rate": "0/19",
       "mean_amr_plus_family_f1": 0.8877,
-      "mean_mock_f1_reconciled": 0.8095
+      "mean_mock_f1_reconciled": 0.8127
     },
     "null_false_calls": {
       "amplicon_its2": "0/1",
@@ -2430,98 +2897,98 @@
       "mateswap_byte_identical": true,
       "null_random_100k": "0/1"
     },
-    "runtime_s": 681.57,
-    "peak_rss_mb": 15285.47,
+    "runtime_s": 493.08,
+    "peak_rss_mb": 15354.59,
     "per_dataset": {
       "atcc_msa1003_hifi": {
         "em_converged": true,
-        "f1_reconciled": 0.777778,
+        "f1_reconciled": 0.8,
         "fn": 6,
-        "fp": 2,
-        "l1": 0.475198,
-        "peak_rss_mb": 15285.47,
+        "fp": 1,
+        "l1": 0.474641,
+        "peak_rss_mb": 15354.59,
         "tp": 14,
-        "wall_s": 203.649
+        "wall_s": 131.323
       },
       "cdcfda_ec_SRR6799406": {
         "amr_plus_exact_f1": 0.782609,
         "amr_plus_family_f1": 0.826087,
         "em_converged": true,
-        "wall_s": 27.744
+        "wall_s": 21.727
       },
       "cdcfda_kp_SRR6985677": {
         "amr_plus_exact_f1": 0.765432,
         "amr_plus_family_f1": 0.864198,
         "em_converged": true,
-        "wall_s": 39.424
+        "wall_s": 28.36
       },
       "cdcfda_pa_SRR32629555": {
         "amr_plus_exact_f1": 0.9375,
         "amr_plus_family_f1": 0.9375,
         "em_converged": true,
-        "wall_s": 8.142
+        "wall_s": 6.934
       },
       "cdcfda_sa_SRR6985724": {
         "amr_plus_exact_f1": 0.923077,
         "amr_plus_family_f1": 0.923077,
         "em_converged": true,
-        "wall_s": 19.452
+        "wall_s": 16.396
       },
       "lso_b_cereus": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 0,
         "same_genus_sister_fp": 0,
-        "wall_s": 5.307
+        "wall_s": 4.396
       },
       "lso_e_faecium": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
-        "n_called_species": 1,
+        "n_called_species": 0,
         "same_genus_sister_fp": 0,
-        "wall_s": 4.112
+        "wall_s": 3.576
       },
       "lso_k_variicola": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 1,
-        "wall_s": 10.008
+        "wall_s": 7.532
       },
       "lso_n_glabratus": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
-        "n_called_species": 3,
+        "n_called_species": 2,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.365
+        "wall_s": 3.187
       },
       "lso_n_lactamica": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
-        "n_called_species": 4,
+        "n_called_species": 5,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.113
+        "wall_s": 2.961
       },
       "lso_p_putida": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 2,
         "same_genus_sister_fp": 0,
-        "wall_s": 4.788
+        "wall_s": 4.026
       },
       "lso_s_epidermidis": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.419
+        "wall_s": 4.772
       },
       "lso_s_mitis": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 1,
-        "wall_s": 3.295
+        "wall_s": 5.603
       },
       "nist_rm8375_iontorrent": {
         "em_converged": true,
@@ -2529,9 +2996,9 @@
         "fn": 0,
         "fp": 0,
         "l1": 0.0,
-        "peak_rss_mb": 14800.77,
+        "peak_rss_mb": 14802.33,
         "tp": 1,
-        "wall_s": 5.394
+        "wall_s": 9.011
       },
       "nist_rm8376_miseq": {
         "em_converged": true,
@@ -2539,9 +3006,9 @@
         "fn": 0,
         "fp": 2,
         "l1": 7.9e-05,
-        "peak_rss_mb": 14793.5,
+        "peak_rss_mb": 14795.74,
         "tp": 1,
-        "wall_s": 10.096
+        "wall_s": 11.351
       },
       "zymo_d6300_ont_gridion": {
         "em_converged": true,
@@ -2549,19 +3016,19 @@
         "fn": 0,
         "fp": 0,
         "l1": 0.314709,
-        "peak_rss_mb": 14796.67,
+        "peak_rss_mb": 14807.38,
         "tp": 11,
-        "wall_s": 7.467
+        "wall_s": 8.18
       },
       "zymo_d6310_pacbio": {
         "em_converged": true,
         "f1_reconciled": 0.75,
         "fn": 4,
         "fp": 0,
-        "l1": 0.709834,
-        "peak_rss_mb": 14813.22,
+        "l1": 0.711655,
+        "peak_rss_mb": 14833.01,
         "tp": 6,
-        "wall_s": 7.057
+        "wall_s": 6.448
       },
       "zymo_d6331_hifi": {
         "em_converged": true,
@@ -2569,9 +3036,9 @@
         "fn": 4,
         "fp": 1,
         "l1": 0.99368,
-        "peak_rss_mb": 15212.85,
+        "peak_rss_mb": 15301.75,
         "tp": 13,
-        "wall_s": 235.541
+        "wall_s": 143.73
       },
       "zymo_d6331_ilmn": {
         "em_converged": true,
@@ -2579,9 +3046,9 @@
         "fn": 5,
         "fp": 1,
         "l1": 0.987375,
-        "peak_rss_mb": 15183.79,
+        "peak_rss_mb": 15185.19,
         "tp": 12,
-        "wall_s": 51.295
+        "wall_s": 43.804
       }
     }
   },
@@ -2589,104 +3056,104 @@
     "primary_metrics": {
       "em_non_converged_rate": "0/19",
       "mean_amr_plus_family_f1": 0.8877,
-      "mean_mock_f1_reconciled": 0.7683
+      "mean_mock_f1_reconciled": 0.8095
     },
-    "runtime_s": 620.15,
-    "peak_rss_mb": 15273.56
+    "runtime_s": 681.57,
+    "peak_rss_mb": 15285.47
   },
   "paired_builds_3x": {
     "c_neoformans_18p9Mb": {
       "v031_wall_s": [
-        1.03,
-        1.02,
-        1.5
+        1.25,
+        1.27,
+        1.29
       ],
       "v031_peak_rss_mb": [
-        123.5,
-        123.84,
-        121.83
+        123.63,
+        134.07,
+        122.41
       ],
       "v032_wall_s": [
-        1.01,
-        1.09,
-        1.08
+        1.34,
+        1.25,
+        1.36
       ],
       "v032_peak_rss_mb": [
-        122.58,
-        123.66,
-        123.43
+        122.02,
+        121.38,
+        122.12
       ],
       "v031_size_bytes": 33462320,
       "v032_size_bytes": 33462320
     },
     "dev30": {
       "v031_wall_s": [
-        17.8,
-        17.78,
-        18.21
+        20.76,
+        19.51,
+        19.31
       ],
       "v031_peak_rss_mb": [
-        973.79,
-        974.96,
-        968.5
+        976.11,
+        974.94,
+        977.27
       ],
       "v032_wall_s": [
-        17.59,
-        18.67,
-        18.25
+        14.72,
+        14.78,
+        14.2
       ],
       "v032_peak_rss_mb": [
-        980.67,
-        961.41,
-        964.09
+        979.44,
+        966.02,
+        975.56
       ],
       "v031_size_bytes": 709102352,
       "v032_size_bytes": 709102352
     },
     "core305": {
       "v031_wall_s": [
-        36.35,
-        34.12,
-        33.75
+        35.63,
+        35.16,
+        33.95
       ],
       "v031_peak_rss_mb": [
-        1838.79,
-        1876.1,
-        1875.36
+        1849.72,
+        1861.49,
+        1852.03
       ],
       "v032_wall_s": [
-        36.53,
-        33.09,
-        33.1
+        29.99,
+        30.26,
+        28.27
       ],
       "v032_peak_rss_mb": [
-        1879.8,
-        1860.07,
-        1842.05
+        1847.74,
+        1853.61,
+        1876.65
       ],
       "v031_size_bytes": 1687189664,
       "v032_size_bytes": 1687189664
     },
     "scale1005": {
       "v031_wall_s": [
-        108.34,
-        94.61,
-        92.41
+        91.09,
+        95.36,
+        96.88
       ],
       "v031_peak_rss_mb": [
-        1938.31,
-        1933.39,
-        1920.99
+        1937.44,
+        1951.38,
+        1936.76
       ],
       "v032_wall_s": [
-        95.21,
-        93.69,
-        94.76
+        86.35,
+        90.46,
+        87.45
       ],
       "v032_peak_rss_mb": [
-        1942.67,
-        1954.9,
-        1929.25
+        1958.7,
+        1955.35,
+        1965.95
       ],
       "v031_size_bytes": 5506469912,
       "v032_size_bytes": 5506469912
@@ -2695,376 +3162,376 @@
   "paired_queries_3x": {
     "zymo_d6310": {
       "v031_wall_s": [
-        42.34,
-        36.7,
-        40.25
+        41.23,
+        41.52,
+        39.65
       ],
       "v031_peak_rss_mb": [
-        1863.92,
-        1856.66,
-        1857.64
+        1888.75,
+        1901.42,
+        1890.3
       ],
       "v032_wall_s": [
-        35.93,
-        36.78,
-        39.4
+        26.46,
+        24.14,
+        21.44
       ],
       "v032_peak_rss_mb": [
-        1886.8,
-        1886.39,
-        1894.8
+        1894.02,
+        1897.35,
+        1897.19
       ]
     },
     "zymo_d6300_305": {
       "v031_wall_s": [
-        11.49,
-        11.66,
-        12.3
+        13.51,
+        13.36,
+        12.88
       ],
       "v031_peak_rss_mb": [
-        1871.95,
-        1872.5,
-        1885.21
+        1874.91,
+        1885.41,
+        1887.08
       ],
       "v032_wall_s": [
-        11.22,
-        12.41,
-        12.69
+        9.0,
+        8.57,
+        8.66
       ],
       "v032_peak_rss_mb": [
-        1889.39,
-        1886.91,
-        1877.33
+        1908.23,
+        1895.46,
+        1895.5
       ]
     },
     "zymo_d6300_1005": {
       "v031_wall_s": [
-        18.75,
-        19.01,
-        17.36
+        21.16,
+        22.4,
+        19.94
       ],
       "v031_peak_rss_mb": [
-        5543.78,
-        5532.82,
-        5532.88
+        5568.87,
+        5557.49,
+        5560.87
       ],
       "v032_wall_s": [
-        19.83,
-        18.0,
-        17.21
+        13.5,
+        12.92,
+        13.6
       ],
       "v032_peak_rss_mb": [
-        5559.2,
-        5562.56,
-        5559.53
+        5570.54,
+        5562.8,
+        5563.6
       ]
     },
     "atcc_1003": {
       "v031_wall_s": [
-        4.48,
-        4.76,
-        4.67
+        5.45,
+        5.2,
+        4.77
       ],
       "v031_peak_rss_mb": [
-        1824.71,
-        1828.43,
-        1823.7
+        1845.25,
+        1837.24,
+        1846.47
       ],
       "v032_wall_s": [
-        4.89,
-        4.78,
-        4.94
+        4.34,
+        4.13,
+        3.8
       ],
       "v032_peak_rss_mb": [
-        1841.82,
-        1839.05,
-        1835.7
+        1847.44,
+        1836.91,
+        1841.71
       ]
     },
     "hmp_mock": {
       "v031_wall_s": [
-        4.72,
-        4.71,
-        4.66
+        5.3,
+        5.39,
+        5.71
       ],
       "v031_peak_rss_mb": [
-        1733.68,
-        1734.32,
-        1732.46
+        1743.54,
+        1743.75,
+        1742.61
       ],
       "v032_wall_s": [
-        4.8,
-        4.84,
-        4.64
+        3.66,
+        3.57,
+        3.73
       ],
       "v032_peak_rss_mb": [
-        1743.12,
-        1745.56,
-        1742.33
+        1745.49,
+        1747.02,
+        1746.99
       ]
     },
     "ont_meta": {
       "v031_wall_s": [
-        5.51,
-        4.94,
-        4.81
+        5.19,
+        5.32,
+        5.25
       ],
       "v031_peak_rss_mb": [
-        2003.2,
-        1999.21,
-        2001.77
+        2010.07,
+        2012.57,
+        2003.26
       ],
       "v032_wall_s": [
-        4.89,
-        4.66,
-        4.48
+        4.57,
+        3.9,
+        3.91
       ],
       "v032_peak_rss_mb": [
-        2011.06,
-        2005.56,
-        2009.99
+        2057.34,
+        2065.46,
+        2056.79
       ]
     },
     "atcc_1002": {
       "v031_wall_s": [
-        2.95,
-        2.75,
-        2.73
+        3.16,
+        3.16,
+        3.15
       ],
       "v031_peak_rss_mb": [
-        1751.54,
-        1749.12,
-        1750.21
+        1760.19,
+        1760.19,
+        1759.68
       ],
       "v032_wall_s": [
-        2.75,
-        2.73,
-        2.81
+        2.17,
+        2.42,
+        2.06
       ],
       "v032_peak_rss_mb": [
-        1761.56,
-        1761.84,
-        1760.95
+        1765.47,
+        1763.88,
+        1764.67
       ]
     },
     "hifi_meta": {
       "v031_wall_s": [
-        2.42,
-        2.63,
-        2.43
+        2.72,
+        2.82,
+        2.77
       ],
       "v031_peak_rss_mb": [
-        1892.32,
-        1887.4,
-        1888.81
+        1893.57,
+        1898.89,
+        1895.78
       ],
       "v032_wall_s": [
-        2.57,
-        2.51,
-        2.75
+        1.9,
+        1.98,
+        1.87
       ],
       "v032_peak_rss_mb": [
-        1894.52,
-        1894.08,
-        1895.97
+        1913.73,
+        1919.99,
+        1919.39
       ]
     },
     "zymo_alt_305": {
       "v031_wall_s": [
-        1.93,
-        1.99,
-        1.91
+        2.13,
+        2.15,
+        2.22
       ],
       "v031_peak_rss_mb": [
-        1738.33,
-        1740.29,
-        1738.6
+        1750.33,
+        1748.96,
+        1750.75
       ],
       "v032_wall_s": [
-        1.93,
-        2.03,
-        2.0
+        1.51,
+        1.61,
+        1.75
       ],
       "v032_peak_rss_mb": [
-        1751.36,
-        1749.2,
-        1750.27
+        1754.73,
+        1755.57,
+        1757.06
       ]
     },
     "zymo_alt_1005": {
       "v031_wall_s": [
-        2.75,
-        2.41,
-        2.44
+        2.64,
+        2.73,
+        2.92
       ],
       "v031_peak_rss_mb": [
-        5349.88,
-        5350.18,
-        5352.17
+        5360.85,
+        5362.3,
+        5360.78
       ],
       "v032_wall_s": [
-        2.45,
-        2.55,
-        2.58
+        2.09,
+        2.23,
+        2.27
       ],
       "v032_peak_rss_mb": [
-        5362.17,
-        5361.26,
-        5360.48
+        5367.98,
+        5368.98,
+        5367.82
       ]
     },
     "zymo_d6306_ont": {
       "v031_wall_s": [
-        2.04,
-        2.18,
-        1.95
+        2.54,
+        2.62,
+        2.56
       ],
       "v031_peak_rss_mb": [
-        1945.44,
-        1938.72,
-        1940.04
+        1978.41,
+        1970.33,
+        1970.67
       ],
       "v032_wall_s": [
-        2.15,
-        2.05,
-        2.11
+        2.13,
+        2.1,
+        2.15
       ],
       "v032_peak_rss_mb": [
-        1971.26,
-        1974.8,
-        1975.1
+        1952.84,
+        1954.64,
+        1957.39
       ]
     },
     "amr_kpneumo_kpc": {
       "v031_wall_s": [
-        1.47,
-        1.44,
-        1.56
+        1.79,
+        1.77,
+        1.64
       ],
       "v031_peak_rss_mb": [
-        1805.55,
-        1803.13,
-        1808.43
+        1827.82,
+        1825.26,
+        1827.97
       ],
       "v032_wall_s": [
-        1.57,
-        1.5,
-        1.72
+        1.68,
+        1.53,
+        1.48
       ],
       "v032_peak_rss_mb": [
-        1829.3,
-        1828.88,
-        1829.91
+        1824.95,
+        1830.02,
+        1828.22
       ]
     },
     "clin_spike_10": {
       "v031_wall_s": [
-        1.54,
-        1.42,
-        1.48
+        1.63,
+        1.6,
+        1.55
       ],
       "v031_peak_rss_mb": [
-        1423.71,
-        1423.35,
-        1423.71
+        1431.69,
+        1431.79,
+        1431.04
       ],
       "v032_wall_s": [
-        1.46,
-        1.52,
-        1.59
+        1.22,
+        1.23,
+        1.21
       ],
       "v032_peak_rss_mb": [
-        1431.62,
-        1432.23,
-        1431.57
+        1429.82,
+        1434.25,
+        1434.68
       ]
     },
     "clin_spike_25": {
       "v031_wall_s": [
-        1.57,
-        1.67,
+        1.54,
+        1.61,
         1.64
       ],
       "v031_peak_rss_mb": [
-        1615.07,
-        1619.09,
-        1618.61
+        1626.42,
+        1626.85,
+        1626.46
       ],
       "v032_wall_s": [
-        1.66,
-        1.65,
-        1.62
+        1.45,
+        1.58,
+        1.4
       ],
       "v032_peak_rss_mb": [
-        1626.97,
-        1627.24,
-        1627.2
+        1624.6,
+        1625.83,
+        1624.51
       ]
     },
     "clin_spike_100": {
       "v031_wall_s": [
-        1.6,
         1.55,
-        1.42
+        1.61,
+        1.61
       ],
       "v031_peak_rss_mb": [
-        1698.57,
-        1698.17,
-        1697.79
+        1706.02,
+        1704.13,
+        1706.71
       ],
       "v032_wall_s": [
-        1.63,
-        1.42,
-        1.33
+        1.38,
+        1.35,
+        1.57
       ],
       "v032_peak_rss_mb": [
-        1706.16,
-        1706.05,
-        1704.35
+        1708.87,
+        1709.5,
+        1709.46
       ]
     },
     "clin_spike_1000": {
       "v031_wall_s": [
-        1.57,
-        1.45,
-        1.55
+        1.56,
+        1.56,
+        1.53
       ],
       "v031_peak_rss_mb": [
-        1701.93,
-        1701.7,
-        1697.55
+        1710.05,
+        1708.9,
+        1710.9
       ],
       "v032_wall_s": [
-        1.51,
-        1.57,
-        1.55
+        1.17,
+        1.18,
+        1.2
       ],
       "v032_peak_rss_mb": [
-        1708.37,
-        1710.91,
-        1712.67
+        1711.11,
+        1710.59,
+        1710.96
       ]
     },
     "scale1005_spike25": {
       "v031_wall_s": [
-        1.62,
-        1.6,
-        1.61
+        1.67,
+        1.75,
+        1.78
       ],
       "v031_peak_rss_mb": [
-        3412.82,
-        3412.29,
-        3414.14
+        3421.58,
+        3416.59,
+        3421.2
       ],
       "v032_wall_s": [
-        1.61,
-        1.55,
+        1.32,
+        1.56,
         1.59
       ],
       "v032_peak_rss_mb": [
-        3419.78,
-        3419.41,
-        3423.84
+        3420.84,
+        3419.95,
+        3422.05
       ]
     }
   },
@@ -3081,17 +3548,17 @@
     },
     "scale1005_v031": {
       "st_dev": 19,
-      "delta_mb": 2.01,
+      "delta_mb": 2.02,
       "size_bytes": 5455081488
     },
     "scale1005_v032": {
       "st_dev": 19,
-      "delta_mb": 2.02,
+      "delta_mb": 2.06,
       "size_bytes": 5455081488
     }
   },
   "retired_v030_cohort": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "mocks": {
       "atcc_msa1003_hifi_30k": {
         "tp": 18,
@@ -3110,17 +3577,16 @@
       },
       "atcc_msa1002_rep5": {
         "tp": 19,
-        "fp": 3,
+        "fp": 2,
         "fn": 1,
-        "precision": 0.86364,
+        "precision": 0.90476,
         "recall": 0.95,
-        "f1": 0.90476,
-        "l1_seq": 0.40398,
+        "f1": 0.92683,
+        "l1_seq": 0.40396,
         "l1_tax": 0.20401,
         "fp_taxids": [
           "239935",
-          "2885357",
-          "294"
+          "2885357"
         ],
         "fn_taxids": [
           "1660"
@@ -3333,7 +3799,7 @@
       ],
       "fn_ids": []
     },
-    "atcc1003_l1_tax": 0.05233
+    "atcc1003_l1_tax": 0.05237
   },
   "blind_v010_d6310": {
     "tp": 7,
@@ -3351,19 +3817,21 @@
     "l1_seq": 0.03706
   },
   "blind_v010_atcc1003": {
-    "tp": 20,
+    "tp": 19,
     "fp": 3,
-    "fn": 0,
-    "precision": 0.86957,
-    "recall": 1.0,
-    "f1": 0.93023,
+    "fn": 1,
+    "precision": 0.86364,
+    "recall": 0.95,
+    "f1": 0.90476,
     "fp_taxids": [
       "271881",
       "3050294",
       "4932"
     ],
-    "fn_taxids": [],
-    "l1_seq": 0.40399
+    "fn_taxids": [
+      "1660"
+    ],
+    "l1_seq": 0.40404
   },
   "blind_v020_mocks": {
     "atcc_msa1002_even": {
@@ -3457,7 +3925,7 @@
     }
   },
   "depth_ladders_37": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "salmonella_lso": {
       "30": {
         "reps": 5,
@@ -3485,11 +3953,9 @@
       },
       "3000": {
         "reps": 5,
-        "runs_any_species": 1,
-        "runs_any_species_unfiltered": 1,
-        "counts": {
-          "Enterobacter cloacae": 1
-        }
+        "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
+        "counts": {}
       },
       "10000": {
         "reps": 5,
@@ -3521,36 +3987,29 @@
       },
       "100": {
         "reps": 5,
-        "runs_any_species": 3,
-        "runs_any_species_unfiltered": 3,
-        "counts": {
-          "Listeria monocytogenes": 3
-        }
+        "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
+        "counts": {}
       },
       "300": {
         "reps": 5,
-        "runs_any_species": 5,
-        "runs_any_species_unfiltered": 5,
-        "counts": {
-          "Listeria monocytogenes": 5,
-          "Streptococcus agalactiae": 3
-        }
-      },
-      "1000": {
-        "reps": 5,
         "runs_any_species": 1,
-        "runs_any_species_unfiltered": 2,
+        "runs_any_species_unfiltered": 1,
         "counts": {
           "Listeria monocytogenes": 1
         }
       },
+      "1000": {
+        "reps": 5,
+        "runs_any_species": 0,
+        "runs_any_species_unfiltered": 1,
+        "counts": {}
+      },
       "3000": {
         "reps": 5,
-        "runs_any_species": 1,
+        "runs_any_species": 0,
         "runs_any_species_unfiltered": 5,
-        "counts": {
-          "Streptococcus agalactiae": 1
-        }
+        "counts": {}
       },
       "10000": {
         "reps": 5,
@@ -3639,7 +4098,7 @@
     }
   },
   "rising_depth_null": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "hg002_ilmn_pairs": {
       "1000": {
         "false_species": 0,
@@ -3694,7 +4153,7 @@
     }
   },
   "null_classes": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "structureless": {
       "1000": {
         "species_fp": 0,
@@ -3733,7 +4192,7 @@
     "mateswap_nist_diff_files": 0
   },
   "mapped_structureless_first40": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "n_genomes": 40,
     "seed": 4242,
     "sizes": {
@@ -3758,7 +4217,7 @@
     }
   },
   "mapped_structureless_all305": {
-    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256": "97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a",
     "n_genomes": 269,
     "seed": 4242,
     "sizes": {
@@ -3898,8 +4357,8 @@
           "undetermined": 0
         },
         "patmg": {
-          "total": 16,
-          "same_species_ge095": 12,
+          "total": 14,
+          "same_species_ge095": 10,
           "same_species_lt095": 0,
           "other_species_wins": 4,
           "undetermined": 0
@@ -3946,10 +4405,10 @@
           "undetermined": 0
         },
         "patmg": {
-          "total": 16,
-          "same_species_ge095": 11,
+          "total": 14,
+          "same_species_ge095": 10,
           "same_species_lt095": 0,
-          "other_species_wins": 5,
+          "other_species_wins": 4,
           "undetermined": 0
         }
       }
@@ -3999,19 +4458,19 @@
   },
   "sample_comp_and_pcr_host": {
     "hg_5k_unique_only": {
-      "eps_hat": 0.001879,
+      "eps_hat": 0.001592,
       "eps_se": 0.001,
       "eps_lo": 0.0,
-      "eps_hi": 0.003836,
+      "eps_hi": 0.003549,
       "eps_source": "host",
       "n_called": 0,
       "called": {}
     },
     "hg_500x10_pcrdup_only": {
-      "eps_hat": 0.001681,
+      "eps_hat": 0.00148,
       "eps_se": 0.001,
       "eps_lo": 0.0,
-      "eps_hi": 0.003638,
+      "eps_hi": 0.003437,
       "eps_source": "host",
       "n_called": 0,
       "called": {}
@@ -4023,56 +4482,56 @@
     "uniform_fullfile": {
       "10": {
         "called": 1,
-        "ani": 0.99819,
+        "ani": 0.99765,
         "bins": 7,
         "eps": 0.003371,
         "src": "quality_unverified"
       },
       "25": {
         "called": 1,
-        "ani": 0.99863,
+        "ani": 0.99832,
         "bins": 20,
         "eps": 0.001936,
         "src": "quality_unverified"
       },
       "50": {
         "called": 1,
-        "ani": 0.99902,
+        "ani": 0.99899,
         "bins": 42,
         "eps": 0.001462,
         "src": "quality_unverified"
       },
       "100": {
         "called": 1,
-        "ani": 0.99778,
+        "ani": 0.99748,
         "bins": 85,
         "eps": 0.001463,
         "src": "quality_unverified"
       },
       "200": {
         "called": 1,
-        "ani": 0.99754,
+        "ani": 0.99725,
         "bins": 171,
         "eps": 0.00147,
         "src": "quality_unverified"
       },
       "300": {
         "called": 1,
-        "ani": 0.99735,
+        "ani": 0.99702,
         "bins": 246,
         "eps": 0.001313,
         "src": "quality_unverified"
       },
       "500": {
         "called": 1,
-        "ani": 0.99724,
+        "ani": 0.99695,
         "bins": 405,
         "eps": 0.001361,
         "src": "quality_unverified"
       },
       "1000": {
         "called": 1,
-        "ani": 0.99602,
+        "ani": 0.99576,
         "bins": 779,
         "eps": 0.0,
         "src": "microbial"
@@ -4101,22 +4560,22 @@
       },
       "200": {
         "called": 0,
-        "ani": 0.99938,
+        "ani": 0.99933,
         "bins": 5
       },
       "300": {
         "called": 0,
-        "ani": 0.99934,
+        "ani": 0.99929,
         "bins": 5
       },
       "500": {
         "called": 0,
-        "ani": 0.99949,
+        "ani": 0.99943,
         "bins": 5
       },
       "1000": {
         "called": 0,
-        "ani": 0.99962,
+        "ani": 0.99957,
         "bins": 6
       }
     }
@@ -4139,13 +4598,13 @@
         "reads": 9.51,
         "uniq": 6,
         "unif": 1.0006,
-        "ani": 0.98859,
-        "bf": 13.112,
-        "q": 7.6837e-12,
+        "ani": 0.98531,
+        "bf": 13.111,
+        "q": 7.687e-12,
         "bins_obs": 6,
         "bins_tot": 4096
       },
-      "eps": 0.001799,
+      "eps": 0.001501,
       "src": "host"
     },
     "titrate_10m_25p": {
@@ -4165,13 +4624,13 @@
         "reads": 25.01,
         "uniq": 20,
         "unif": 1.0021,
-        "ani": 0.98909,
+        "ani": 0.9888,
         "bf": 54.155,
-        "q": 5.2201e-53,
+        "q": 5.2276e-53,
         "bins_obs": 19,
         "bins_tot": 4096
       },
-      "eps": 0.001799,
+      "eps": 0.001501,
       "src": "host"
     },
     "titrate_10m_100p": {
@@ -4191,13 +4650,13 @@
         "reads": 96.79,
         "uniq": 76,
         "unif": 0.995,
-        "ani": 0.98837,
+        "ani": 0.98807,
         "bf": 287.123,
         "q": 4.3367e-286,
         "bins_obs": 74,
         "bins_tot": 4096
       },
-      "eps": 0.001799,
+      "eps": 0.001501,
       "src": "host"
     },
     "hop_0p01pct": {
@@ -4214,13 +4673,13 @@
         "reads": 94.0,
         "uniq": 76,
         "unif": 0.9953,
-        "ani": 0.9883,
+        "ani": 0.988,
         "bf": 334.417,
         "q": 8.2167e-298,
         "bins_obs": 75,
         "bins_tot": 4096
       },
-      "eps": 0.001838
+      "eps": 0.001541
     },
     "hop_0p05pct": {
       "called": [
@@ -4242,7 +4701,7 @@
         "bins_obs": 357,
         "bins_tot": 4096
       },
-      "eps": 0.001803
+      "eps": 0.001507
     }
   },
   "real_ont_mutref_summary": {

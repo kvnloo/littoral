@@ -101,7 +101,7 @@ def mini_index(tmp_path_factory: pytest.TempPathFactory):
 
 
 def test_version_and_cli_help():
-    assert littoral.__version__ == "0.7.0"
+    assert littoral.__version__ == "0.8.0"
     p = subprocess.run([sys.executable, "-m", "littoral.cli", "--version"], capture_output=True, text=True)
     assert p.returncode == 0
     assert littoral.__version__ in p.stdout
@@ -863,7 +863,7 @@ def test_dtp_occupancy_glrt_outlier_immunity_and_bf_decoupling(tmp_path: Path):
     assert "g_zip_glrt" not in prof_txt
     for line in prof_txt.splitlines():
         if "MIN_LOG10_BF" in line and not line.strip().startswith("//"):
-            assert ">=" in line and "g_occ_glrt" not in line, f"Unexpected MIN_LOG10_BF use: {line}"
+            assert (">=" in line or "span_p_floor" in line) and "g_occ_glrt" not in line, f"Unexpected MIN_LOG10_BF use: {line}"
 
     # 9. End-to-end: 30 sparse genome-wide singletons + 3 stacked 10-read hotspot bins stay called.
     bin_p = str(littoral.get_binary())

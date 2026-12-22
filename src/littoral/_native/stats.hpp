@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -1424,12 +1425,50 @@ struct AniDual {
     bool has_jack = false;
 };
 
+// Exact digamma function psi(x) = d/dx log Gamma(x) for x > 0 (recurrence + Bernoulli asymptotic).
+inline double digamma_pos(double x) noexcept {
+    if (!(x > 0.0) || !std::isfinite(x)) return -1e30;
+    double r = 0.0;
+    while (x < 10.0) {
+        r -= 1.0 / x;
+        x += 1.0;
+    }
+    const double inv = 1.0 / x;
+    const double inv2 = inv * inv;
+    return r + std::log(x) - 0.5 * inv
+         - inv2 * ((1.0 / 12.0) - inv2 * ((1.0 / 120.0) - inv2 * ((1.0 / 252.0) - inv2 * (1.0 / 240.0))));
+}
+
+// Exact associative Gamma-digamma Jensen log-ratio E[log P] - log(E[P]) <= 0 from OOA moments,
+// using exact per-fragment within-read variance sum e2nd16 and PCR-dup-invariant nonnegative garrote
+// shrinkage on excess RSS (chi-sq SE = sqrt(2 / max(1, n_eff - 1))). Returns 0.0 for homogeneous reads.
+inline double ooa_jensen_dlogp(double p_hat, double rss, double see, double e2nd,
+                               uint64_t n_frags, double dup_factor, double z = ANI_Z_95) noexcept {
+    const double dfac = std::max(1.0, dup_factor);
+    const double n_eff_f = static_cast<double>(n_frags) / dfac;
+    if (n_frags < 2ULL || !(n_eff_f > 1.0) || !(p_hat > 1e-6) || !(p_hat < 1.0 - 1e-6)) return 0.0;
+    const double denom = see - e2nd;
+    if (!(denom > 0.0) || !(e2nd > 0.0)) return 0.0;
+    const double rss_unb = (static_cast<double>(n_frags) / static_cast<double>(n_frags - 1ULL)) * rss;
+    const double v_max = p_hat * (1.0 - p_hat);
+    const double rss_bin = v_max * e2nd;
+    const double excess = rss_unb - rss_bin;
+    const double se_thresh = z * rss_bin * std::sqrt(2.0 / std::max(1.0, n_eff_f - 1.0));
+    if (!(rss_bin > 0.0) || !(excess > se_thresh)) return 0.0;
+    const double sr = se_thresh / excess;
+    const double v_eb = std::clamp((excess * (1.0 - sr * sr)) / denom, 0.0, v_max);
+    if (!(v_eb > 0.0)) return 0.0;
+    const double r = (p_hat * p_hat) / v_eb;
+    return std::min(0.0, digamma_pos(r) - std::log(r));
+}
+
 // Exact Strong-Markov OOA raw read-level identity (eps-independent) with Cochran sandwich + Wilson bounds.
 inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
                                       uint64_t sum_yy16, uint64_t sum_ye16, uint64_t sum_ee16,
                                       uint64_t n_frags, double dup_factor,
                                       double fallback_n, double fallback_e, double fallback_chains,
-                                      int k_mer, double z = ANI_Z_95, uint64_t sum_nd = 0) noexcept {
+                                      int k_mer, double z = ANI_Z_95, uint64_t sum_nd = 0,
+                                      uint64_t sum_e2nd16 = 0, double host_dlogp = 0.0, double z_het = ANI_Z_95) noexcept {
     AniOoaRaw out;
     const double kd = static_cast<double>(k_mer);
     const double dfac = std::max(1.0, dup_factor);
@@ -1468,6 +1507,15 @@ inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
         out.n_eff = n_eff;
         out.p_lo = (p_hat > 0.0) ? std::max(0.0, (p_hat + z2 / (2.0 * n_eff) - rad) / (1.0 + z2 / n_eff)) : 0.0;
         out.p_hi = std::min(1.0, (p_hat + z2 / (2.0 * n_eff) + rad) / (1.0 + z2 / n_eff));
+        const double e2nd = (sum_e2nd16 > 0ULL) ? (0.0625 * static_cast<double>(sum_e2nd16)) : se;
+        const double d_tot = ooa_jensen_dlogp(p_hat, rss, see, e2nd, n_frags, dfac, z_het);
+        const double d_bio = std::min(0.0, d_tot - std::min(0.0, host_dlogp));
+        if (d_bio < 0.0) {
+            const double j_mult = std::exp(d_bio);
+            out.p_hat *= j_mult;
+            out.p_lo *= j_mult;
+            out.p_hi = std::min(1.0, out.p_hi * j_mult);
+        }
     }
     const double p_eff = std::max(1e-9, out.p_hat);
     const double plo_eff = std::max(1e-9, out.p_lo);
@@ -1814,51 +1862,66 @@ inline int detect_em_isa() noexcept {
 }
 #endif
 
-inline void chol_col_range_scalar(double* __restrict__ A, size_t k, size_t j,
-                                  size_t i_beg, size_t i_end, double invL) noexcept {
-    const double* __restrict__ Aj = A + j * k;
-    size_t i = i_beg;
-    for (; i + 3 < i_end; i += 4) {
-        double* __restrict__ A0 = A + (i + 0) * k;
-        double* __restrict__ A1 = A + (i + 1) * k;
-        double* __restrict__ A2 = A + (i + 2) * k;
-        double* __restrict__ A3 = A + (i + 3) * k;
-        double s0 = A0[j], s1 = A1[j], s2 = A2[j], s3 = A3[j];
-        for (size_t t = 0; t < j; ++t) {
-            const double ljt = Aj[t];
-            s0 -= A0[t] * ljt;
-            s1 -= A1[t] * ljt;
-            s2 -= A2[t] * ljt;
-            s3 -= A3[t] * ljt;
+// Bit-exact column-major Cholesky column update:
+// L_col[j * stride + i] = (L_col[j * stride + i] - sum_{t=0}^{j-1} L_col[t * stride + i] * L_col[t * stride + j]) * invL
+// Unit-stride in i auto-vectorizes across 4-wide AVX2/ASIMD with strict left-to-right t order (0 ULP vs scalar, 0 FMA).
+inline void chol_col_range_colmajor_scalar(double* __restrict__ L, size_t stride, size_t j,
+                                           size_t i_beg, size_t i_end, double invL) noexcept {
+    constexpr size_t TILE = 64;
+    double* __restrict__ Lj = L + j * stride;
+    for (size_t ib = i_beg; ib < i_end; ib += TILE) {
+        const size_t ie = std::min(i_end, ib + TILE);
+        const size_t len = ie - ib;
+        double* __restrict__ dst = Lj + ib;
+        size_t t = 0;
+        for (; t + 3 < j; t += 4) {
+            const double* __restrict__ L0 = L + (t + 0) * stride;
+            const double* __restrict__ L1 = L + (t + 1) * stride;
+            const double* __restrict__ L2 = L + (t + 2) * stride;
+            const double* __restrict__ L3 = L + (t + 3) * stride;
+            const double l0 = L0[j], l1 = L1[j], l2 = L2[j], l3 = L3[j];
+            const double* __restrict__ s0 = L0 + ib;
+            const double* __restrict__ s1 = L1 + ib;
+            const double* __restrict__ s2 = L2 + ib;
+            const double* __restrict__ s3 = L3 + ib;
+            for (size_t r = 0; r < len; ++r) {
+                double v = dst[r];
+                v -= s0[r] * l0;
+                v -= s1[r] * l1;
+                v -= s2[r] * l2;
+                v -= s3[r] * l3;
+                dst[r] = v;
+            }
         }
-        A0[j] = s0 * invL;
-        A1[j] = s1 * invL;
-        A2[j] = s2 * invL;
-        A3[j] = s3 * invL;
-    }
-    for (; i < i_end; ++i) {
-        double* __restrict__ Ai = A + i * k;
-        double s = Ai[j];
-        for (size_t t = 0; t < j; ++t) s -= Ai[t] * Aj[t];
-        Ai[j] = s * invL;
+        for (; t < j; ++t) {
+            const double* __restrict__ Lt = L + t * stride;
+            const double ljt = Lt[j];
+            const double* __restrict__ src = Lt + ib;
+            for (size_t r = 0; r < len; ++r) {
+                dst[r] -= src[r] * ljt;
+            }
+        }
+        for (size_t r = 0; r < len; ++r) {
+            dst[r] *= invL;
+        }
     }
 }
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
 __attribute__((noinline, target("avx2,no-fma")))
-inline void chol_col_range_avx2(double* __restrict__ A, size_t k, size_t j,
-                                size_t i_beg, size_t i_end, double invL) noexcept {
-    chol_col_range_scalar(A, k, j, i_beg, i_end, invL);
+inline void chol_col_range_colmajor_avx2(double* __restrict__ L, size_t stride, size_t j,
+                                         size_t i_beg, size_t i_end, double invL) noexcept {
+    chol_col_range_colmajor_scalar(L, stride, j, i_beg, i_end, invL);
 }
 #endif
 
-inline void chol_col_update(double* A, size_t k, size_t j, double invL) noexcept {
+inline void chol_col_update_colmajor(double* L, size_t stride, size_t k, size_t j, double invL) noexcept {
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
     static const int isa = detect_em_isa();
 #endif
 #ifdef _OPENMP
     const size_t rem = k - (j + 1);
-    if (rem >= 256 && j >= 64) {
+    if (rem >= 128 && j >= 32) {
         constexpr size_t BLK = 64;
         const size_t nblk = (rem + BLK - 1) / BLK;
         #pragma omp parallel for schedule(static)
@@ -1866,20 +1929,30 @@ inline void chol_col_update(double* A, size_t k, size_t j, double invL) noexcept
             const size_t ib = (j + 1) + b * BLK;
             const size_t ie = std::min(k, ib + BLK);
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
-            if (isa == 1) chol_col_range_avx2(A, k, j, ib, ie, invL);
-            else chol_col_range_scalar(A, k, j, ib, ie, invL);
+            if (isa == 1) chol_col_range_colmajor_avx2(L, stride, j, ib, ie, invL);
+            else chol_col_range_colmajor_scalar(L, stride, j, ib, ie, invL);
 #else
-            chol_col_range_scalar(A, k, j, ib, ie, invL);
+            chol_col_range_colmajor_scalar(L, stride, j, ib, ie, invL);
 #endif
         }
         return;
     }
 #endif
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
-    if (isa == 1) { chol_col_range_avx2(A, k, j, j + 1, k, invL); return; }
+    if (isa == 1) { chol_col_range_colmajor_avx2(L, stride, j, j + 1, k, invL); return; }
 #endif
-    chol_col_range_scalar(A, k, j, j + 1, k, invL);
+    chol_col_range_colmajor_scalar(L, stride, j, j + 1, k, invL);
 }
+
+struct CholCache {
+    std::vector<size_t> prev_free;
+    std::vector<double> L_prev;
+    size_t prev_stride = 0;
+    std::vector<int> prev_pos;
+    std::vector<std::pair<size_t, double>> dz_nz;
+    bool valid = false;
+    void invalidate() noexcept { valid = false; prev_free.clear(); }
+};
 
 // Exact weighted simplex projection: argmin_{y >= 0, sum y = M} 0.5 * sum_i w_i (y_i - z_i)^2.
 // Groups exact ties in w_i * z_i before testing the breakpoint condition for strict tie symmetry.
@@ -1921,7 +1994,7 @@ inline void project_weighted_simplex(const std::vector<double>& z, const std::ve
     }
 }
 
-// Equilibrated Cholesky-Banachiewicz KKT solver for SPD H_FF with simplex constraint 1^T dy = 0.
+// Equilibrated column-major Cholesky-Banachiewicz KKT solver with exact bit-for-bit prefix reuse.
 inline bool solve_cholesky_kkt(const std::vector<double>& H, size_t m,
                                const std::vector<size_t>& free_idx,
                                const std::vector<double>& gs,
@@ -1930,9 +2003,11 @@ inline bool solve_cholesky_kkt(const std::vector<double>& H, size_t m,
                                std::vector<double>& dy, double& nu_out,
                                std::vector<double>& A, std::vector<double>& ds,
                                std::vector<double>& rhs, std::vector<double>& u,
-                               std::vector<double>& w) {
+                               std::vector<double>& w,
+                               CholCache* cache = nullptr) {
     const size_t k = free_idx.size();
-    A.resize(k * k);
+    const size_t stride = (k + 3U) & ~size_t(3U);
+    A.resize(k * stride);
     ds.resize(k);
     rhs.resize(k);
     u.resize(k);
@@ -1941,41 +2016,126 @@ inline bool solve_cholesky_kkt(const std::vector<double>& H, size_t m,
         const double d = H[free_idx[i] * m + free_idx[i]];
         ds[i] = (d > 1e-300) ? (1.0 / std::sqrt(d)) : 1.0;
     }
+
+    std::vector<std::pair<size_t, double>> dz_local;
+    auto& dz_nz = cache ? cache->dz_nz : dz_local;
+    dz_nz.clear();
+    for (size_t j = 0; j < m; ++j) {
+        const double dj = y[j] - x0[j];
+        if (dj != 0.0) dz_nz.emplace_back(j, dj);
+    }
+    const size_t n_dz = dz_nz.size();
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(static) if(k >= 128 && n_dz >= 64)
+    #endif
     for (size_t i = 0; i < k; ++i) {
         const size_t pi = free_idx[i];
         const double* Hpi = H.data() + pi * m;
-        const double di = ds[i];
         long double hdy = 0.0L;
-        for (size_t j = 0; j < m; ++j) { const double dj = y[j] - x0[j]; if (dj != 0.0) hdy += static_cast<long double>(Hpi[j]) * static_cast<long double>(dj); }
-        rhs[i] = di * (gs[pi] - static_cast<double>(hdy));
-        double* Ai = A.data() + i * k;
-        for (size_t j = 0; j <= i; ++j) Ai[j] = di * Hpi[free_idx[j]] * ds[j];
+        for (size_t u_i = 0; u_i < n_dz; ++u_i) {
+            hdy += static_cast<long double>(Hpi[dz_nz[u_i].first]) * static_cast<long double>(dz_nz[u_i].second);
+        }
+        rhs[i] = ds[i] * (gs[pi] - static_cast<double>(hdy));
     }
-    for (size_t j = 0; j < k; ++j) {
-        double* Aj = A.data() + j * k;
-        double diag = Aj[j];
-        for (size_t t = 0; t < j; ++t) diag -= Aj[t] * Aj[t];
-        if (diag <= 1e-18 || !std::isfinite(diag)) return false;
+
+    size_t P = 0;
+    if (cache && cache->valid && !cache->prev_free.empty()) {
+        const size_t pk = cache->prev_free.size();
+        const size_t lim = std::min(k, pk);
+        while (P < lim && free_idx[P] == cache->prev_free[P]) ++P;
+        if (P > 0) {
+            cache->prev_pos.resize(k);
+            size_t q = P;
+            bool all_in_prev = true;
+            for (size_t i = 0; i < P; ++i) cache->prev_pos[i] = static_cast<int>(i);
+            for (size_t i = P; i < k; ++i) {
+                const size_t fi = free_idx[i];
+                while (q < pk && cache->prev_free[q] < fi) ++q;
+                if (q < pk && cache->prev_free[q] == fi) {
+                    cache->prev_pos[i] = static_cast<int>(q);
+                    ++q;
+                } else {
+                    all_in_prev = false;
+                    break;
+                }
+            }
+            if (!all_in_prev) P = 0;
+        }
+    }
+
+    if (P > 0) {
+        const size_t pstride = cache->prev_stride;
+        const double* Lprev = cache->L_prev.data();
+        const int* ppos = cache->prev_pos.data();
+        #ifdef _OPENMP
+        #pragma omp parallel for schedule(static) if(P >= 64 && k >= 128)
+        #endif
+        for (size_t j = 0; j < P; ++j) {
+            double* Lj = A.data() + j * stride;
+            const double* Lp = Lprev + j * pstride;
+            std::memcpy(Lj + j, Lp + j, (P - j) * sizeof(double));
+            for (size_t i = P; i < k; ++i) {
+                Lj[i] = Lp[static_cast<size_t>(ppos[i])];
+            }
+        }
+    }
+
+    #ifdef _OPENMP
+    #pragma omp parallel for schedule(static) if(k - P >= 64 && k >= 128)
+    #endif
+    for (size_t j = P; j < k; ++j) {
+        double* Lj = A.data() + j * stride;
+        const size_t pj = free_idx[j];
+        const double dj = ds[j];
+        const double* Hpj = H.data() + pj * m;
+        for (size_t i = j; i < k; ++i) {
+            Lj[i] = (ds[i] * Hpj[free_idx[i]]) * dj;
+        }
+    }
+
+    for (size_t j = P; j < k; ++j) {
+        double diag = A[j * stride + j];
+        for (size_t t = 0; t < j; ++t) {
+            const double ljt = A[t * stride + j];
+            diag -= ljt * ljt;
+        }
+        if (diag <= 1e-18 || !std::isfinite(diag)) {
+            if (cache) cache->invalidate();
+            return false;
+        }
         const double Ljj = std::sqrt(diag);
-        Aj[j] = Ljj;
-        if (j + 1 < k) chol_col_update(A.data(), k, j, 1.0 / Ljj);
+        A[j * stride + j] = Ljj;
+        if (j + 1 < k) chol_col_update_colmajor(A.data(), stride, k, j, 1.0 / Ljj);
     }
+
+    if (cache) {
+        cache->prev_free = free_idx;
+        cache->L_prev.swap(A);
+        cache->prev_stride = stride;
+        cache->valid = true;
+    }
+    const double* Lc = cache ? cache->L_prev.data() : A.data();
+
     for (size_t i = 0; i < k; ++i) {
-        const double* Ai = A.data() + i * k;
         double s1 = rhs[i], s2 = ds[i];
-        for (size_t j = 0; j < i; ++j) { s1 -= Ai[j] * u[j]; s2 -= Ai[j] * w[j]; }
-        const double inv = 1.0 / Ai[i];
+        for (size_t j = 0; j < i; ++j) {
+            const double Lij = Lc[j * stride + i];
+            s1 -= Lij * u[j];
+            s2 -= Lij * w[j];
+        }
+        const double inv = 1.0 / Lc[i * stride + i];
         u[i] = s1 * inv;
         w[i] = s2 * inv;
     }
     for (size_t i = k; i-- > 0;) {
+        const double* Li = Lc + i * stride;
         double s1 = u[i], s2 = w[i];
         for (size_t j = i + 1; j < k; ++j) {
-            const double Lji = A[j * k + i];
+            const double Lji = Li[j];
             s1 -= Lji * u[j];
             s2 -= Lji * w[j];
         }
-        const double inv = 1.0 / A[i * k + i];
+        const double inv = 1.0 / Li[i];
         u[i] = s1 * inv;
         w[i] = s2 * inv;
     }
@@ -2029,6 +2189,12 @@ inline CompSolveOut solve_component_sqp(size_t na,
         return dense_ops <= sparse_ops;
     };
 
+    // Fixed-16-chunk deterministic parallel reduction workspace for large O(nnz) loops (1t == Nt bit-identical).
+    constexpr size_t MF_PAR_CHUNKS = 16;
+    const bool use_mf_par = (nm >= 32768U && na <= 65536U);
+    std::vector<double> par_vec_buf;
+    if (use_mf_par) par_vec_buf.resize(MF_PAR_CHUNKS * na);
+
     // Scale-invariant, cancellation-free objective difference f(cand/sum(cand)) - f(ref/sum(ref)).
     // Uses fast IEEE double log1p per row with extended-precision accumulation and exact
     // simplex-scale cancellation (-log1p(ds/s_ref)), eliminating 1e-15 normalization drift.
@@ -2043,20 +2209,51 @@ inline CompSolveOut solve_component_sqp(size_t na,
             const double rel = (ca - ra) / ra;
             dll += static_cast<long double>(single_c[i] * ((rel > -0.5) ? std::log1p(rel) : std::log(ca / ra)));
         }
-        for (size_t i = 0; i < nm; ++i) {
-            const uint32_t b = off[i], e = off[i + 1];
-            double d = 0.0, dd = 0.0;
-            for (uint32_t j = b; j < e; ++j) {
-                const uint32_t pk = aid_q[j];
-                const uint32_t a = pk >> 8;
-                const double wv = w_lut[pk & 0xFFU];
-                d += cand[a] * wv;
-                dd += (cand[a] - ref_x[a]) * wv;
+        if (use_mf_par) {
+            long double chunk_dll[MF_PAR_CHUNKS] = {};
+            int bad_df = 0;
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static) reduction(|:bad_df)
+            #endif
+            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                const size_t i_lo = (nm * ch) / MF_PAR_CHUNKS;
+                const size_t i_hi = (nm * (ch + 1)) / MF_PAR_CHUNKS;
+                long double ldll = 0.0L;
+                for (size_t i = i_lo; i < i_hi; ++i) {
+                    const uint32_t b = off[i], e = off[i + 1];
+                    double d = 0.0, dd = 0.0;
+                    for (uint32_t j = b; j < e; ++j) {
+                        const uint32_t pk = aid_q[j];
+                        const uint32_t a = pk >> 8;
+                        const double wv = w_lut[pk & 0xFFU];
+                        d += cand[a] * wv;
+                        dd += (cand[a] - ref_x[a]) * wv;
+                    }
+                    if (d <= 0.0 || !std::isfinite(d)) { bad_df = 1; break; }
+                    const double rd = ref_d[i];
+                    const double rel = dd / rd;
+                    ldll += static_cast<long double>(cnt[i] * ((rel > -0.5) ? std::log1p(rel) : std::log(d / rd)));
+                }
+                chunk_dll[ch] = ldll;
             }
-            if (d <= 0.0 || !std::isfinite(d)) return -std::numeric_limits<double>::infinity();
-            const double rd = ref_d[i];
-            const double rel = dd / rd;
-            dll += static_cast<long double>(cnt[i] * ((rel > -0.5) ? std::log1p(rel) : std::log(d / rd)));
+            if (bad_df) return -std::numeric_limits<double>::infinity();
+            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) dll += chunk_dll[ch];
+        } else {
+            for (size_t i = 0; i < nm; ++i) {
+                const uint32_t b = off[i], e = off[i + 1];
+                double d = 0.0, dd = 0.0;
+                for (uint32_t j = b; j < e; ++j) {
+                    const uint32_t pk = aid_q[j];
+                    const uint32_t a = pk >> 8;
+                    const double wv = w_lut[pk & 0xFFU];
+                    d += cand[a] * wv;
+                    dd += (cand[a] - ref_x[a]) * wv;
+                }
+                if (d <= 0.0 || !std::isfinite(d)) return -std::numeric_limits<double>::infinity();
+                const double rd = ref_d[i];
+                const double rel = dd / rd;
+                dll += static_cast<long double>(cnt[i] * ((rel > -0.5) ? std::log1p(rel) : std::log(d / rd)));
+            }
         }
         long double s_ref = 0.0L, ds = 0.0L;
         for (size_t a = 0; a < na; ++a) {
@@ -2080,21 +2277,65 @@ inline CompSolveOut solve_component_sqp(size_t na,
             ll += single_c[i] * std::log(ca);
             g_out[a] += single_c[i] / ca;
         }
-        for (size_t i = 0; i < nm; ++i) {
-            const uint32_t b = off[i], e = off[i + 1];
-            double d = 0.0;
-            for (uint32_t j = b; j < e; ++j) {
-                const uint32_t pk = aid_q[j];
-                d += cur[pk >> 8] * w_lut[pk & 0xFFU];
+        if (use_mf_par) {
+            double chunk_ll[MF_PAR_CHUNKS] = {};
+            int bad_fg = 0;
+            double* dout_ptr = d_out ? d_out->data() : nullptr;
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static) reduction(|:bad_fg)
+            #endif
+            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                const size_t i_lo = (nm * ch) / MF_PAR_CHUNKS;
+                const size_t i_hi = (nm * (ch + 1)) / MF_PAR_CHUNKS;
+                double* __restrict__ gl = par_vec_buf.data() + ch * na;
+                std::memset(gl, 0, na * sizeof(double));
+                double lll = 0.0;
+                for (size_t i = i_lo; i < i_hi; ++i) {
+                    const uint32_t b = off[i], e = off[i + 1];
+                    double d = 0.0;
+                    for (uint32_t j = b; j < e; ++j) {
+                        const uint32_t pk = aid_q[j];
+                        d += cur[pk >> 8] * w_lut[pk & 0xFFU];
+                    }
+                    if (d <= 0.0 || !std::isfinite(d)) { bad_fg = 1; break; }
+                    if (dout_ptr) dout_ptr[i] = d;
+                    const double rc = cnt[i];
+                    lll += rc * std::log(d);
+                    const double sc = rc / d;
+                    for (uint32_t j = b; j < e; ++j) {
+                        const uint32_t pk = aid_q[j];
+                        gl[pk >> 8] += w_lut[pk & 0xFFU] * sc;
+                    }
+                }
+                chunk_ll[ch] = lll;
             }
-            if (d <= 0.0 || !std::isfinite(d)) return false;
-            if (d_out) (*d_out)[i] = d;
-            const double rc = cnt[i];
-            ll += rc * std::log(d);
-            const double sc = rc / d;
-            for (uint32_t j = b; j < e; ++j) {
-                const uint32_t pk = aid_q[j];
-                g_out[pk >> 8] += w_lut[pk & 0xFFU] * sc;
+            if (bad_fg) return false;
+            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) ll += chunk_ll[ch];
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static) if(na >= 512)
+            #endif
+            for (size_t a = 0; a < na; ++a) {
+                double sum_g = g_out[a];
+                for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) sum_g += par_vec_buf[ch * na + a];
+                g_out[a] = sum_g;
+            }
+        } else {
+            for (size_t i = 0; i < nm; ++i) {
+                const uint32_t b = off[i], e = off[i + 1];
+                double d = 0.0;
+                for (uint32_t j = b; j < e; ++j) {
+                    const uint32_t pk = aid_q[j];
+                    d += cur[pk >> 8] * w_lut[pk & 0xFFU];
+                }
+                if (d <= 0.0 || !std::isfinite(d)) return false;
+                if (d_out) (*d_out)[i] = d;
+                const double rc = cnt[i];
+                ll += rc * std::log(d);
+                const double sc = rc / d;
+                for (uint32_t j = b; j < e; ++j) {
+                    const uint32_t pk = aid_q[j];
+                    g_out[pk >> 8] += w_lut[pk & 0xFFU] * sc;
+                }
             }
         }
         double max_g = 0.0, max_d = 0.0;
@@ -2205,6 +2446,8 @@ inline CompSolveOut solve_component_sqp(size_t na,
     std::vector<std::pair<double, uint32_t>> viol;
     std::vector<double> H, b_lin, y, gs, dy, diag_w, qg, z_tmp, y_new, sv;
     std::vector<double> chol_A, chol_ds, chol_rhs, chol_u, chol_w;
+    CholCache chol_cache;
+    std::vector<double> mu_buf;
     std::vector<uint8_t> in_z, prev_z;
     std::vector<size_t> free_idx;
 
@@ -2226,17 +2469,48 @@ inline CompSolveOut solve_component_sqp(size_t na,
                 if (-u > m) m = -u;
             }
         }
-        for (size_t i = 0; i < nm; ++i) {
-            const uint32_t b = off[i], e = off[i + 1];
-            double num = 0.0;
-            for (uint32_t j = b; j < e; ++j) {
-                const uint32_t pk = aid_q[j];
-                num += w_lut[pk & 0xFFU] * dir[pk >> 8];
+        if (use_mf_par) {
+            double chunk_h[MF_PAR_CHUNKS] = {};
+            double chunk_m[MF_PAR_CHUNKS] = {};
+            #ifdef _OPENMP
+            #pragma omp parallel for schedule(static)
+            #endif
+            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                const size_t i_lo = (nm * ch) / MF_PAR_CHUNKS;
+                const size_t i_hi = (nm * (ch + 1)) / MF_PAR_CHUNKS;
+                double lh = 0.0, lm = 0.0;
+                for (size_t i = i_lo; i < i_hi; ++i) {
+                    const uint32_t b = off[i], e = off[i + 1];
+                    double num = 0.0;
+                    for (uint32_t j = b; j < e; ++j) {
+                        const uint32_t pk = aid_q[j];
+                        num += w_lut[pk & 0xFFU] * dir[pk >> 8];
+                    }
+                    if (num == 0.0) continue;
+                    const double u = num / d_cur[i];
+                    lh += cnt[i] * inv_tot * u * u;
+                    if (-u > lm) lm = -u;
+                }
+                chunk_h[ch] = lh;
+                chunk_m[ch] = lm;
             }
-            if (num == 0.0) continue;
-            const double u = num / d_cur[i];
-            h += cnt[i] * inv_tot * u * u;
-            if (-u > m) m = -u;
+            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                h += chunk_h[ch];
+                if (chunk_m[ch] > m) m = chunk_m[ch];
+            }
+        } else {
+            for (size_t i = 0; i < nm; ++i) {
+                const uint32_t b = off[i], e = off[i + 1];
+                double num = 0.0;
+                for (uint32_t j = b; j < e; ++j) {
+                    const uint32_t pk = aid_q[j];
+                    num += w_lut[pk & 0xFFU] * dir[pk >> 8];
+                }
+                if (num == 0.0) continue;
+                const double u = num / d_cur[i];
+                h += cnt[i] * inv_tot * u * u;
+                if (-u > m) m = -u;
+            }
         }
         const double denom = h + slope * m;
         if (!(denom > 0.0) || !std::isfinite(denom)) return false;
@@ -2464,6 +2738,7 @@ inline CompSolveOut solve_component_sqp(size_t na,
                 }
 
                 // Exact active-set Cholesky polish (note: exact duplicate twins can split arbitrarily in dense SQP at equal LL; matrix-free path is strictly tie-symmetric).
+                chol_cache.invalidate();
                 in_z.assign(m, 0);
                 for (size_t i = 0; i < m; ++i) { if (y[i] <= 0.0) { y[i] = 0.0; in_z[i] = 1; } }
                 int ridge_bumps = 0;
@@ -2476,9 +2751,10 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     if (k == 0) break;
                     double nu = 0.0;
                     if (!solve_cholesky_kkt(H, m, free_idx, gs, y, b_lin, dy, nu,
-                                            chol_A, chol_ds, chol_rhs, chol_u, chol_w)) {
+                                            chol_A, chol_ds, chol_rhs, chol_u, chol_w, &chol_cache)) {
                         if (++ridge_bumps > 6) break;
                         const double rel = 1e-12 * std::pow(10.0, static_cast<double>(ridge_bumps * 2));
+                        chol_cache.invalidate();
                         for (size_t i = 0; i < m; ++i) H[i * m + i] += rel * std::max(1.0, H[i * m + i]);
                         continue;
                     }
@@ -2506,24 +2782,34 @@ inline CompSolveOut solve_component_sqp(size_t na,
                         }
                     } else {
                         for (size_t i = 0; i < k; ++i) y[free_idx[i]] = std::max(0.0, y[free_idx[i]] + alpha_q * dy[i]);
-                        int worst = -1;
-                        double wmu = rev_mu_tol;
+                        chol_cache.dz_nz.clear();
+                        for (size_t j = 0; j < m; ++j) {
+                            const double dj = y[j] - b_lin[j];
+                            if (dj != 0.0) chol_cache.dz_nz.emplace_back(j, dj);
+                        }
+                        const size_t n_dz = chol_cache.dz_nz.size();
+                        mu_buf.resize(m);
+                        #ifdef _OPENMP
+                        #pragma omp parallel for schedule(static) if(m >= 256 && n_dz >= 64)
+                        #endif
                         for (size_t i = 0; i < m; ++i) {
                             if (!in_z[i]) continue;
                             const double* Hi = H.data() + i * m;
                             long double hdy = 0.0L;
-                            for (size_t j = 0; j < m; ++j) { const double dj = y[j] - b_lin[j]; if (dj != 0.0) hdy += static_cast<long double>(Hi[j]) * static_cast<long double>(dj); }
-                            const double mu = static_cast<double>(hdy) - gs[i] + nu;
-                            if (mu < wmu) { wmu = mu; worst = static_cast<int>(i); }
+                            for (size_t u_i = 0; u_i < n_dz; ++u_i) {
+                                hdy += static_cast<long double>(Hi[chol_cache.dz_nz[u_i].first]) * static_cast<long double>(chol_cache.dz_nz[u_i].second);
+                            }
+                            mu_buf[i] = static_cast<double>(hdy) - gs[i] + nu;
+                        }
+                        int worst = -1;
+                        double wmu = rev_mu_tol;
+                        for (size_t i = 0; i < m; ++i) {
+                            if (in_z[i] && mu_buf[i] < wmu) { wmu = mu_buf[i]; worst = static_cast<int>(i); }
                         }
                         if (worst < 0) break;
                         const double rev_lim = wmu * (1.0 - 1e-13);
                         for (size_t i = 0; i < m; ++i) {
-                            if (!in_z[i]) continue;
-                            const double* Hi = H.data() + i * m;
-                            long double hdy = 0.0L;
-                            for (size_t j = 0; j < m; ++j) { const double dj = y[j] - b_lin[j]; if (dj != 0.0) hdy += static_cast<long double>(Hi[j]) * static_cast<long double>(dj); }
-                            if (static_cast<double>(hdy) - gs[i] + nu <= rev_lim) in_z[i] = 0;
+                            if (in_z[i] && mu_buf[i] <= rev_lim) in_z[i] = 0;
                         }
                     }
                 }
@@ -2604,17 +2890,58 @@ inline CompSolveOut solve_component_sqp(size_t na,
                 mf_hdiag[a] += single_c[i] * inv_tot * invx * invx;
                 if (invx > mf_mdiag[a]) mf_mdiag[a] = invx;
             }
-            for (size_t i = 0; i < nm; ++i) {
-                const double invd = 1.0 / d_cur[i];
-                const double sc = cnt[i] * inv_tot * invd * invd;
-                mf_rate[i] = sc;
-                for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
-                    const uint32_t pk = aid_q[j];
-                    const uint32_t a = pk >> 8;
-                    const double wv = w_lut[pk & 0xFFU];
-                    mf_hdiag[a] += sc * wv * wv;
-                    const double ratio = wv * invd;
-                    if (ratio > mf_mdiag[a]) mf_mdiag[a] = ratio;
+            if (use_mf_par) {
+                std::vector<double> par_md(MF_PAR_CHUNKS * na, 0.0);
+                #ifdef _OPENMP
+                #pragma omp parallel for schedule(static)
+                #endif
+                for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                    const size_t i_lo = (nm * ch) / MF_PAR_CHUNKS;
+                    const size_t i_hi = (nm * (ch + 1)) / MF_PAR_CHUNKS;
+                    double* __restrict__ lh = par_vec_buf.data() + ch * na;
+                    double* __restrict__ lm = par_md.data() + ch * na;
+                    std::memset(lh, 0, na * sizeof(double));
+                    for (size_t i = i_lo; i < i_hi; ++i) {
+                        const double invd = 1.0 / d_cur[i];
+                        const double sc = cnt[i] * inv_tot * invd * invd;
+                        mf_rate[i] = sc;
+                        for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
+                            const uint32_t pk = aid_q[j];
+                            const uint32_t a = pk >> 8;
+                            const double wv = w_lut[pk & 0xFFU];
+                            lh[a] += sc * wv * wv;
+                            const double ratio = wv * invd;
+                            if (ratio > lm[a]) lm[a] = ratio;
+                        }
+                    }
+                }
+                #ifdef _OPENMP
+                #pragma omp parallel for schedule(static) if(na >= 512)
+                #endif
+                for (size_t a = 0; a < na; ++a) {
+                    double sh = mf_hdiag[a];
+                    double sm = mf_mdiag[a];
+                    for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                        sh += par_vec_buf[ch * na + a];
+                        const double rm = par_md[ch * na + a];
+                        if (rm > sm) sm = rm;
+                    }
+                    mf_hdiag[a] = sh;
+                    mf_mdiag[a] = sm;
+                }
+            } else {
+                for (size_t i = 0; i < nm; ++i) {
+                    const double invd = 1.0 / d_cur[i];
+                    const double sc = cnt[i] * inv_tot * invd * invd;
+                    mf_rate[i] = sc;
+                    for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
+                        const uint32_t pk = aid_q[j];
+                        const uint32_t a = pk >> 8;
+                        const double wv = w_lut[pk & 0xFFU];
+                        mf_hdiag[a] += sc * wv * wv;
+                        const double ratio = wv * invd;
+                        if (ratio > mf_mdiag[a]) mf_mdiag[a] = ratio;
+                    }
                 }
             }
             double bound_mm = std::numeric_limits<double>::infinity();
@@ -2653,16 +2980,49 @@ inline CompSolveOut solve_component_sqp(size_t na,
                     const uint32_t a = single_a[i];
                     if (theta[a] > 0.0) mf_hdiag[a] += single_c[i] * inv_tot / (theta[a] * theta[a]);
                 }
-                for (size_t i = 0; i < nm; ++i) {
-                    const double invd = 1.0 / d_cur[i];
-                    const double sc = cnt[i] * inv_tot * invd * invd;
-                    mf_rate[i] = sc;
-                    for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
-                        const uint32_t pk = aid_q[j];
-                        const uint32_t a = pk >> 8;
-                        if (theta[a] > 0.0) {
-                            const double wv = w_lut[pk & 0xFFU];
-                            mf_hdiag[a] += sc * wv * wv;
+                if (use_mf_par) {
+                    #ifdef _OPENMP
+                    #pragma omp parallel for schedule(static)
+                    #endif
+                    for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                        const size_t i_lo = (nm * ch) / MF_PAR_CHUNKS;
+                        const size_t i_hi = (nm * (ch + 1)) / MF_PAR_CHUNKS;
+                        double* __restrict__ lh = par_vec_buf.data() + ch * na;
+                        std::memset(lh, 0, na * sizeof(double));
+                        for (size_t i = i_lo; i < i_hi; ++i) {
+                            const double invd = 1.0 / d_cur[i];
+                            const double sc = cnt[i] * inv_tot * invd * invd;
+                            mf_rate[i] = sc;
+                            for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
+                                const uint32_t pk = aid_q[j];
+                                const uint32_t a = pk >> 8;
+                                if (theta[a] > 0.0) {
+                                    const double wv = w_lut[pk & 0xFFU];
+                                    lh[a] += sc * wv * wv;
+                                }
+                            }
+                        }
+                    }
+                    #ifdef _OPENMP
+                    #pragma omp parallel for schedule(static) if(na >= 512)
+                    #endif
+                    for (size_t a = 0; a < na; ++a) {
+                        double sh = mf_hdiag[a];
+                        for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) sh += par_vec_buf[ch * na + a];
+                        mf_hdiag[a] = sh;
+                    }
+                } else {
+                    for (size_t i = 0; i < nm; ++i) {
+                        const double invd = 1.0 / d_cur[i];
+                        const double sc = cnt[i] * inv_tot * invd * invd;
+                        mf_rate[i] = sc;
+                        for (uint32_t j = off[i]; j < off[i + 1]; ++j) {
+                            const uint32_t pk = aid_q[j];
+                            const uint32_t a = pk >> 8;
+                            if (theta[a] > 0.0) {
+                                const double wv = w_lut[pk & 0xFFU];
+                                mf_hdiag[a] += sc * wv * wv;
+                            }
                         }
                     }
                 }
@@ -2687,21 +3047,62 @@ inline CompSolveOut solve_component_sqp(size_t na,
                 size_t inner = 0;
                 while (size_v > low && inner < free_n) {
                     ++inner;
-                    std::fill(mf_bp.begin(), mf_bp.end(), 0.0);
                     double curv = 0.0;
-                    for (size_t i = 0; i < nm; ++i) {
-                        const uint32_t b = off[i], e = off[i + 1];
-                        double u = 0.0;
-                        for (uint32_t j = b; j < e; ++j) {
-                            const uint32_t pk = aid_q[j];
-                            u += w_lut[pk & 0xFFU] * mf_p[pk >> 8];
+                    if (use_mf_par) {
+                        double chunk_curv[MF_PAR_CHUNKS] = {};
+                        const double* __restrict__ mp = mf_p.data();
+                        const double* __restrict__ mr = mf_rate.data();
+                        #ifdef _OPENMP
+                        #pragma omp parallel for schedule(static)
+                        #endif
+                        for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) {
+                            const size_t i_lo = (nm * ch) / MF_PAR_CHUNKS;
+                            const size_t i_hi = (nm * (ch + 1)) / MF_PAR_CHUNKS;
+                            double* __restrict__ lbp = par_vec_buf.data() + ch * na;
+                            std::memset(lbp, 0, na * sizeof(double));
+                            double lc = 0.0;
+                            for (size_t i = i_lo; i < i_hi; ++i) {
+                                const uint32_t b = off[i], e = off[i + 1];
+                                double u = 0.0;
+                                for (uint32_t j = b; j < e; ++j) {
+                                    const uint32_t pk = aid_q[j];
+                                    u += w_lut[pk & 0xFFU] * mp[pk >> 8];
+                                }
+                                if (u == 0.0) continue;
+                                const double val = u * mr[i];
+                                lc += val * u;
+                                for (uint32_t j = b; j < e; ++j) {
+                                    const uint32_t pk = aid_q[j];
+                                    lbp[pk >> 8] += w_lut[pk & 0xFFU] * val;
+                                }
+                            }
+                            chunk_curv[ch] = lc;
                         }
-                        if (u == 0.0) continue;
-                        const double val = u * mf_rate[i];
-                        curv += val * u;
-                        for (uint32_t j = b; j < e; ++j) {
-                            const uint32_t pk = aid_q[j];
-                            mf_bp[pk >> 8] += w_lut[pk & 0xFFU] * val;
+                        for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) curv += chunk_curv[ch];
+                        #ifdef _OPENMP
+                        #pragma omp parallel for schedule(static) if(na >= 512)
+                        #endif
+                        for (size_t a = 0; a < na; ++a) {
+                            double sb = 0.0;
+                            for (size_t ch = 0; ch < MF_PAR_CHUNKS; ++ch) sb += par_vec_buf[ch * na + a];
+                            mf_bp[a] = sb;
+                        }
+                    } else {
+                        std::fill(mf_bp.begin(), mf_bp.end(), 0.0);
+                        for (size_t i = 0; i < nm; ++i) {
+                            const uint32_t b = off[i], e = off[i + 1];
+                            double u = 0.0;
+                            for (uint32_t j = b; j < e; ++j) {
+                                const uint32_t pk = aid_q[j];
+                                u += w_lut[pk & 0xFFU] * mf_p[pk >> 8];
+                            }
+                            if (u == 0.0) continue;
+                            const double val = u * mf_rate[i];
+                            curv += val * u;
+                            for (uint32_t j = b; j < e; ++j) {
+                                const uint32_t pk = aid_q[j];
+                                mf_bp[pk >> 8] += w_lut[pk & 0xFFU] * val;
+                            }
                         }
                     }
                     for (size_t i = 0; i < n_sing; ++i) {

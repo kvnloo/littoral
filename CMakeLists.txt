@@ -1,18 +1,23 @@
 cmake_minimum_required(VERSION 3.16)
-project(littoral VERSION 0.7.0 LANGUAGES CXX)
+project(littoral VERSION 0.8.0 LANGUAGES C CXX)
 
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
 include(CheckCXXSourceCompiles)
+include(CheckIncludeFile)
+include(CheckCCompilerFlag)
 find_package(Threads REQUIRED)
 find_package(OpenMP)
 find_package(PkgConfig QUIET)
 
 option(LITTORAL_WITH_ZLIB_NG "Use zlib-ng for SIMD gzip inflate/deflate when available" ON)
 set(USE_ZLIB_NG OFF)
+set(USE_VENDORED_ZLIB_NG OFF)
 if(LITTORAL_WITH_ZLIB_NG)
     if(PkgConfig_FOUND)
         pkg_check_modules(PC_ZLIBNG QUIET zlib-ng)
@@ -36,8 +41,7 @@ if(LITTORAL_WITH_ZLIB_NG)
         /opt/homebrew/lib
         /usr/local/lib
         /usr/local/lib64
-        /usr/local/lib/x86_64-linux-gnu
-        /usr/local/lib/aarch64-linux-gnu
+        /usr/local/lib/x86_64-linux-gnu /usr/local/lib/aarch64-linux-gnu
         /usr/lib/x86_64-linux-gnu
         /usr/lib/aarch64-linux-gnu
         /usr/lib
@@ -82,6 +86,133 @@ if(LITTORAL_WITH_ZLIB_NG)
             set(USE_ZLIB_NG ON)
         endif()
     endif()
+
+    set(_VENDOR_ZNG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/littoral/_native/zlib_ng")
+    if(NOT USE_ZLIB_NG AND EXISTS "${_VENDOR_ZNG_DIR}/zlib-ng.h")
+        set(_ZNG_SRCS
+            "${_VENDOR_ZNG_DIR}/adler32.c"
+            "${_VENDOR_ZNG_DIR}/cpu_features.c"
+            "${_VENDOR_ZNG_DIR}/crc32.c"
+            "${_VENDOR_ZNG_DIR}/crc32_braid_comb.c"
+            "${_VENDOR_ZNG_DIR}/deflate.c"
+            "${_VENDOR_ZNG_DIR}/deflate_fast.c"
+            "${_VENDOR_ZNG_DIR}/deflate_huff.c"
+            "${_VENDOR_ZNG_DIR}/deflate_medium.c"
+            "${_VENDOR_ZNG_DIR}/deflate_quick.c"
+            "${_VENDOR_ZNG_DIR}/deflate_rle.c"
+            "${_VENDOR_ZNG_DIR}/deflate_slow.c"
+            "${_VENDOR_ZNG_DIR}/deflate_stored.c"
+            "${_VENDOR_ZNG_DIR}/functable.c"
+            "${_VENDOR_ZNG_DIR}/inflate.c"
+            "${_VENDOR_ZNG_DIR}/inftrees.c"
+            "${_VENDOR_ZNG_DIR}/insert_string.c"
+            "${_VENDOR_ZNG_DIR}/insert_string_roll.c"
+            "${_VENDOR_ZNG_DIR}/trees.c"
+            "${_VENDOR_ZNG_DIR}/zutil.c"
+            "${_VENDOR_ZNG_DIR}/arch/generic/adler32_c.c"
+            "${_VENDOR_ZNG_DIR}/arch/generic/adler32_fold_c.c"
+            "${_VENDOR_ZNG_DIR}/arch/generic/crc32_braid_c.c"
+            "${_VENDOR_ZNG_DIR}/arch/generic/crc32_chorba_c.c"
+            "${_VENDOR_ZNG_DIR}/arch/generic/crc32_fold_c.c"
+        )
+        set(_ZNG_DEFS
+            ZLIBNG_NATIVE_API WITH_OPTIM
+            HAVE_ATTRIBUTE_ALIGNED HAVE_BUILTIN_ASSUME_ALIGNED
+            HAVE_BUILTIN_CTZ HAVE_BUILTIN_CTZLL
+            HAVE_VISIBILITY_HIDDEN HAVE_VISIBILITY_INTERNAL
+        )
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            list(APPEND _ZNG_DEFS _LARGEFILE64_SOURCE=1 __USE_LARGEFILE64)
+        endif()
+        string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _PROC_LOWER)
+        if(_PROC_LOWER MATCHES "^(x86_64|amd64)$")
+            list(APPEND _ZNG_DEFS
+                HAVE_CPUID_GNU X86_FEATURES X86_SSE2 X86_SSSE3
+                X86_SSE41 X86_SSE42 X86_PCLMULQDQ_CRC X86_AVX2
+            )
+            list(APPEND _ZNG_SRCS
+                "${_VENDOR_ZNG_DIR}/arch/x86/x86_features.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chunkset_sse2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chorba_sse2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/compare256_sse2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/slide_hash_sse2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/adler32_ssse3.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chunkset_ssse3.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chorba_sse41.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/adler32_sse42.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/crc32_pclmulqdq.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/slide_hash_avx2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chunkset_avx2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/compare256_avx2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/adler32_avx2.c"
+            )
+            set_source_files_properties(
+                "${_VENDOR_ZNG_DIR}/arch/x86/adler32_ssse3.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chunkset_ssse3.c"
+                PROPERTIES COMPILE_OPTIONS "-mssse3"
+            )
+            set_source_files_properties(
+                "${_VENDOR_ZNG_DIR}/arch/x86/chorba_sse41.c"
+                PROPERTIES COMPILE_OPTIONS "-msse4.1"
+            )
+            set_source_files_properties(
+                "${_VENDOR_ZNG_DIR}/arch/x86/adler32_sse42.c"
+                PROPERTIES COMPILE_OPTIONS "-msse4.2"
+            )
+            set_source_files_properties(
+                "${_VENDOR_ZNG_DIR}/arch/x86/crc32_pclmulqdq.c"
+                PROPERTIES COMPILE_OPTIONS "-msse4.2;-mpclmul"
+            )
+            set_source_files_properties(
+                "${_VENDOR_ZNG_DIR}/arch/x86/slide_hash_avx2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/chunkset_avx2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/compare256_avx2.c"
+                "${_VENDOR_ZNG_DIR}/arch/x86/adler32_avx2.c"
+                PROPERTIES COMPILE_OPTIONS "-mavx2;-mbmi2"
+            )
+        elseif(_PROC_LOWER MATCHES "^(aarch64|arm64)$")
+            list(APPEND _ZNG_DEFS ARM_FEATURES ARM_CRC32 WITH_ALL_FALLBACKS)
+            check_include_file(sys/auxv.h LITTORAL_HAVE_SYS_AUXV_H)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LITTORAL_HAVE_SYS_AUXV_H)
+                list(APPEND _ZNG_DEFS HAVE_SYS_AUXV_H ARM_AUXV_HAS_CRC32)
+            endif()
+            check_include_file(arm_acle.h LITTORAL_HAVE_ARM_ACLE_H)
+            if(LITTORAL_HAVE_ARM_ACLE_H)
+                list(APPEND _ZNG_DEFS HAVE_ARM_ACLE_H ARM_CRC32_INTRIN)
+            endif()
+            list(APPEND _ZNG_SRCS
+                "${_VENDOR_ZNG_DIR}/arch/arm/arm_features.c"
+                "${_VENDOR_ZNG_DIR}/arch/arm/crc32_armv8.c"
+                "${_VENDOR_ZNG_DIR}/arch/generic/chunkset_c.c"
+                "${_VENDOR_ZNG_DIR}/arch/generic/compare256_c.c"
+                "${_VENDOR_ZNG_DIR}/arch/generic/slide_hash_c.c"
+            )
+            check_c_compiler_flag("-march=armv8-a+crc" LITTORAL_HAVE_ARMV8_CRC_FLAG)
+            if(LITTORAL_HAVE_ARMV8_CRC_FLAG)
+                set_source_files_properties(
+                    "${_VENDOR_ZNG_DIR}/arch/arm/crc32_armv8.c"
+                    PROPERTIES COMPILE_OPTIONS "-march=armv8-a+crc"
+                )
+            endif()
+        else()
+            list(APPEND _ZNG_DEFS DISABLE_RUNTIME_CPU_DETECTION)
+            list(APPEND _ZNG_SRCS
+                "${_VENDOR_ZNG_DIR}/arch/generic/chunkset_c.c"
+                "${_VENDOR_ZNG_DIR}/arch/generic/compare256_c.c"
+                "${_VENDOR_ZNG_DIR}/arch/generic/slide_hash_c.c"
+            )
+        endif()
+
+        add_library(littoral_zng_vendored STATIC ${_ZNG_SRCS})
+        target_include_directories(littoral_zng_vendored PUBLIC "${_VENDOR_ZNG_DIR}")
+        target_compile_definitions(littoral_zng_vendored PRIVATE ${_ZNG_DEFS})
+        target_compile_options(littoral_zng_vendored PRIVATE -O3 -ffp-contract=off -DNDEBUG -Wall -Wextra)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_compile_options(littoral_zng_vendored PRIVATE -fPIE)
+        endif()
+        set(USE_ZLIB_NG ON)
+        set(USE_VENDORED_ZLIB_NG ON)
+    endif()
 endif()
 if(NOT USE_ZLIB_NG)
     find_package(ZLIB REQUIRED)
@@ -95,7 +226,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(littoral PRIVATE -pie)
 endif()
 
-if(USE_ZLIB_NG)
+if(USE_VENDORED_ZLIB_NG)
+    message(STATUS "LITTORAL gzip backend: vendored zlib-ng 2.3.3")
+    target_compile_definitions(littoral PRIVATE LITTORAL_USE_ZLIB_NG)
+    target_link_libraries(littoral PRIVATE littoral_zng_vendored)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(littoral PRIVATE "-Wl,--export-dynamic-symbol=zng_inflate")
+    endif()
+elseif(USE_ZLIB_NG)
     message(STATUS "LITTORAL gzip backend: zlib-ng (${ZLIBNG_LIBRARY})")
     target_compile_definitions(littoral PRIVATE LITTORAL_USE_ZLIB_NG)
     target_include_directories(littoral PRIVATE "${ZLIBNG_INCLUDE_DIR}")

@@ -583,15 +583,52 @@ struct RollingRankDirectory {
             err = "nonmonotone or out-of-range rank request";
             return false;
         }
-        while (used <= index) {
-            uint64_t v = 0ULL;
-            if (!read_rank(++used, v, err)) return false;
-            if (v < right || v > total) {
-                err = "corrupt index prefix directory (nonmonotone or exceeds n_keys)";
-                return false;
+        if (used <= index) {
+            const uint64_t elem_sz = is_u64 ? 8ULL : 4ULL;
+            const uint64_t need_beg = ranks.first + (used + 1ULL) * elem_sz;
+            const uint64_t need_end = ranks.first + (index + 2ULL) * elem_sz;
+            if (need_beg >= ranks.lo && need_end <= ranks.hi) {
+                const uint8_t* __restrict__ ptr = ranks.data.data() + (need_beg - ranks.lo);
+                if (is_u64) {
+                    while (used <= index) {
+                        uint64_t v = 0ULL;
+                        std::memcpy(&v, ptr, 8U);
+                        ptr += 8;
+                        ++used;
+                        if (v < right || v > total) {
+                            err = "corrupt index prefix directory (nonmonotone or exceeds n_keys)";
+                            return false;
+                        }
+                        left = right;
+                        right = v;
+                    }
+                } else {
+                    while (used <= index) {
+                        uint32_t v32 = 0U;
+                        std::memcpy(&v32, ptr, 4U);
+                        ptr += 4;
+                        ++used;
+                        const uint64_t v = static_cast<uint64_t>(v32);
+                        if (v < right || v > total) {
+                            err = "corrupt index prefix directory (nonmonotone or exceeds n_keys)";
+                            return false;
+                        }
+                        left = right;
+                        right = v;
+                    }
+                }
+            } else {
+                while (used <= index) {
+                    uint64_t v = 0ULL;
+                    if (!read_rank(++used, v, err)) return false;
+                    if (v < right || v > total) {
+                        err = "corrupt index prefix directory (nonmonotone or exceeds n_keys)";
+                        return false;
+                    }
+                    left = right;
+                    right = v;
+                }
             }
-            left = right;
-            right = v;
         }
         lo_out = left;
         hi_out = right;
@@ -618,24 +655,21 @@ struct FingerSearch {
     uint64_t width = 1;
     uint64_t lo = 0;
 
-    void init(uint64_t n_keys, uint64_t q_est) noexcept {
-        n = n_keys;
-        lo = 0;
-        if (q_est == 0ULL || n_keys == 0ULL) {
+    void set_density(uint64_t n_span, uint64_t q_span) noexcept {
+        if (q_span == 0ULL || n_span == 0ULL) {
             width = 1ULL;
             return;
         }
-        const __uint128_t denom = 2 * static_cast<__uint128_t>(q_est) + 1;
-        const uint64_t ratio = static_cast<uint64_t>(static_cast<__uint128_t>(n_keys) / denom);
+        const __uint128_t denom = 2 * static_cast<__uint128_t>(q_span) + 1;
+        const uint64_t ratio = static_cast<uint64_t>(static_cast<__uint128_t>(n_span) / denom);
         const unsigned bits = std::min<unsigned>(static_cast<unsigned>(std::bit_width(ratio)), 30U);
         width = 1ULL << bits;
     }
 
-    static inline uint32_t read_u32_window(const StreamCursor& c, uint64_t idx) noexcept {
-        uint32_t x = 0;
-        const uint64_t at = c.first + 4ULL * idx;
-        std::memcpy(&x, c.data.data() + (at - c.lo), sizeof(x));
-        return x;
+    void init(uint64_t n_keys, uint64_t q_est) noexcept {
+        n = n_keys;
+        lo = 0;
+        set_density(n_keys, q_est);
     }
 
     bool locate(uint32_t key_suf, uint64_t begin, uint64_t end,
@@ -647,16 +681,27 @@ struct FingerSearch {
         }
         if (lo < begin) lo = begin;
         while (lo < end) {
-            if (!suffix_cur.advance(suffix_cur.first + 4ULL * lo, err)) return false;
+            const uint64_t byte_pos = suffix_cur.first + 4ULL * lo;
+            if (byte_pos >= suffix_cur.hi || byte_pos < suffix_cur.lo) {
+                if (!suffix_cur.advance(byte_pos, err)) return false;
+            }
             const uint64_t stop = std::min<uint64_t>(end, (suffix_cur.hi - suffix_cur.first) / 4ULL);
             if (stop <= lo) {
                 err = "misaligned suffix window";
                 return false;
             }
+            const uint8_t* __restrict__ wbuf = suffix_cur.data.data();
+            const uint64_t wfirst = suffix_cur.first;
+            const uint64_t wlo = suffix_cur.lo;
+            auto read_at = [wbuf, wfirst, wlo](uint64_t idx) noexcept -> uint32_t {
+                uint32_t x = 0U;
+                std::memcpy(&x, wbuf + ((wfirst + 4ULL * idx) - wlo), 4U);
+                return x;
+            };
             while (lo < stop) {
                 const uint64_t len = std::min(width, stop - lo);
                 const uint64_t last = lo + len - 1ULL;
-                const uint32_t v = read_u32_window(suffix_cur, last);
+                const uint32_t v = read_at(last);
                 if (v < key_suf) {
                     lo = last + 1ULL;
                     continue;
@@ -669,7 +714,7 @@ struct FingerSearch {
                 uint64_t hi = last;
                 while (lo < hi) {
                     const uint64_t mid = lo + ((hi - lo) >> 1);
-                    const uint32_t x = read_u32_window(suffix_cur, mid);
+                    const uint32_t x = read_at(mid);
                     if (x == key_suf) {
                         lo = mid;
                         found = true;
@@ -938,6 +983,7 @@ struct StreamSession {
             idx.amr = reinterpret_cast<const AmrDisk*>(mb + (h.off_amr - archive.begin));
             idx.str_pool = reinterpret_cast<const char*>(mb + (h.off_str_pool - archive.begin));
             idx.sketch_hashes = reinterpret_cast<const uint32_t*>(mb + (h.off_sketch_hashes - archive.begin));
+            bool all_min_ps = true;
             idx.genome_pos_shifts_.resize(h.n_genomes);
             for (uint32_t g = 0; g < h.n_genomes; ++g) {
                 const uint8_t ps = idx.genomes[g].pos_shift;
@@ -948,7 +994,9 @@ struct StreamSession {
                     idx.close(); archive.close(); return false;
                 }
                 idx.genome_pos_shifts_[g] = ps;
+                if (ps != POS_SHIFT_MIN) all_min_ps = false;
             }
+            if (all_min_ps) std::vector<uint8_t>().swap(idx.genome_pos_shifts_);
         }
 
         if (h.has_host && h.host_n_blocks > 0ULL) {

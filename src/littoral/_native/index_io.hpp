@@ -431,6 +431,7 @@ public:
             amr = reinterpret_cast<const AmrDisk*>(mb + hdr.off_amr);
             str_pool = reinterpret_cast<const char*>(mb + hdr.off_str_pool);
             sketch_hashes = reinterpret_cast<const uint32_t*>(mb + hdr.off_sketch_hashes);
+            bool all_min_ps = true;
             genome_pos_shifts_.resize(hdr.n_genomes);
             for (uint32_t g = 0; g < hdr.n_genomes; ++g) {
                 const uint8_t ps = genomes[g].pos_shift;
@@ -442,7 +443,9 @@ public:
                     return false;
                 }
                 genome_pos_shifts_[g] = ps;
+                if (ps != POS_SHIFT_MIN) all_min_ps = false;
             }
+            if (all_min_ps) std::vector<uint8_t>().swap(genome_pos_shifts_);
         }
 
         // Map host Bloom slice (512 MiB, unmapped right after Pass 1).

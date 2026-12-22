@@ -128,7 +128,7 @@ def test_dtnb_continuity_and_circular_half_dispersion_unit(tmp_path: Path):
 
 
 def test_burst_recovery_and_localized_island_rejection(tmp_path: Path):
-    """Genome-wide overdispersed multi-pass bursts (~20% breadth) are recovered cleanly in
+    """Genome-wide overdispersed coverage skew (~20% breadth, e.g. target-enriched CCS) is recovered cleanly in
     both mmap and stream modes, while a localized bursty island occupying <= 50% of the
     genome and a constant-depth tiled amplicon produce 0 species and 0 taxonomy calls."""
     bin_p = str(littoral.get_binary())
@@ -153,7 +153,7 @@ def test_burst_recovery_and_localized_island_rejection(tmp_path: Path):
     )
 
     # 1. Genome-wide bursty coverage: 480 bins (~24% breadth) evenly spaced across full genome
-    #    with PacBio-scale 2.5 kb subreads and heavy-tailed counts (plain Poisson unif ~0.24, NB unif > 0.45).
+    #    with PacBio-scale 2.5 kb CCS reads and heavy-tailed bin counts (plain Poisson unif ~0.24, NB unif > 0.45).
     reads_gw: list[str] = []
     pattern = [1, 1, 2, 5, 45]
     for i in range(480):

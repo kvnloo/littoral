@@ -200,3 +200,11 @@
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+---
+
+Third-Party Components:
+
+This distribution includes a minimal subset of zlib-ng 2.3.3 under
+`src/littoral/_native/zlib_ng/`, licensed under the zlib License.
+See `third_party/zlib-ng/LICENSE.md` for full copyright and license terms.

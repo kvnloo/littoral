@@ -1,5 +1,6 @@
 include LICENSE CITATION.cff CHANGELOG.md METHOD.md CLAIM.md README.md CMakeLists.txt
-recursive-include src/littoral/_native *.hpp *.cpp
+include third_party/zlib-ng/LICENSE.md
+recursive-include src/littoral/_native *.hpp *.cpp *.c *.h LICENSE.md
 recursive-include tests *.py
 global-exclude _littoral _littoral_gcc _littoral_clang _littoral.digest *.pyc __pycache__
 include C3_CONSTANT_AUDIT.md

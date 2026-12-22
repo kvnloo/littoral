@@ -1069,6 +1069,7 @@ public:
         cp_pos_ = 0;
         cp_len_ = 0;
         cp_src_eof_ = false;
+        defer_cp_digest_ = false;
         std::vector<unsigned char>().swap(in_buf_);
         cp_in_buf_.resize(GzCheckpointGrid::IN_CHUNK);
         cp_block_buf_.resize(GzCheckpointGrid::BLOCK_BYTES);
@@ -1076,6 +1077,9 @@ public:
         zs_.avail_in = 0;
         return true;
     }
+
+    GzCheckpointGrid* cp_grid() const noexcept { return use_pread_cp_ ? cp_grid_ : nullptr; }
+    void set_defer_cp_digest(bool v) noexcept { defer_cp_digest_ = v; }
 
     void close() {
         if (zs_init_) { lit_inflate_end(&zs_); zs_init_ = false; }
@@ -1090,6 +1094,7 @@ public:
         cp_pos_ = 0;
         cp_len_ = 0;
         cp_src_eof_ = false;
+        defer_cp_digest_ = false;
         pos_ = 0;
         len_ = 0;
     }
@@ -1155,6 +1160,14 @@ public:
         }
         if (eof_) return true;
         if (use_pread_cp_) {
+            if (defer_cp_digest_ && cp_pos_ < cp_len_) {
+                const size_t take = std::min<size_t>(cap, cp_len_ - cp_pos_);
+                std::memcpy(dst, cp_block_buf_.data() + cp_pos_, take);
+                cp_pos_ += take;
+                got = take;
+                if (cp_pos_ == cp_len_ && cp_src_eof_) eof_ = true;
+                return true;
+            }
             while (got < cap) {
                 if (cp_pos_ < cp_len_) {
                     const size_t take = std::min<size_t>(cap - got, cp_len_ - cp_pos_);
@@ -1175,7 +1188,7 @@ public:
                     size_t direct_got = 0;
                     if (!fill_cp_block_into(dst + got, direct_got, err)) {
                         has_err_ = true;
-                        if (cp_grid_) cp_grid_->invalidate();
+                        if (cp_grid_ && !defer_cp_digest_) cp_grid_->invalidate();
                         return false;
                     }
                     got += direct_got;
@@ -1185,9 +1198,10 @@ public:
                     }
                     continue;
                 }
+                if (defer_cp_digest_ && got > 0) break;
                 if (!fill_next_cp_block(err)) {
                     has_err_ = true;
-                    if (cp_grid_) cp_grid_->invalidate();
+                    if (cp_grid_ && !defer_cp_digest_) cp_grid_->invalidate();
                     return false;
                 }
                 if (cp_len_ == 0 && cp_src_eof_) {
@@ -1272,7 +1286,9 @@ private:
             return false;
         }
         if (out_produced > 0) {
-            cp_grid_->block_hashes.push_back(lit_block_digest(target, out_produced));
+            if (!defer_cp_digest_) {
+                cp_grid_->block_hashes.push_back(lit_block_digest(target, out_produced));
+            }
             cp_out_off_ += out_produced;
             if (!reached_eof && (cp_out_off_ % cp_grid_->step) == 0) {
                 const uint64_t cur_in = gz_current_in_off(cp_in_file_off_, cp_in_end_off_, cp_in_buf_.data(), zs_);
@@ -1324,6 +1340,7 @@ private:
     size_t cp_pos_ = 0;
     size_t cp_len_ = 0;
     bool cp_src_eof_ = false;
+    bool defer_cp_digest_ = false;
 };
 
 
@@ -1551,8 +1568,12 @@ public:
         if (total > 0) lr_.seed_unconsumed(buf, total, was_eof);
         return is_fq;
     }
-    bool read_raw_chunk(char* dst, size_t cap, size_t& got, bool& out_eof, std::string& err) {
+    GzCheckpointGrid* cp_grid() const noexcept { return lr_.cp_grid(); }
+    void set_defer_cp_digest(bool v) noexcept { lr_.set_defer_cp_digest(v); }
+    bool read_raw_chunk(char* dst, size_t cap, size_t& got, bool& out_eof, std::string& err, bool* out_deferred = nullptr) {
+        const bool had_buf = lr_.has_buffered();
         bool ok = lr_.read_chunk(dst, cap, got, err);
+        if (out_deferred) *out_deferred = (lr_.cp_grid() != nullptr && !had_buf && got > 0);
         out_eof = lr_.is_eof() && !lr_.has_buffered();
         return ok;
     }

@@ -95,6 +95,7 @@ struct FragHit {
 
 struct ChainScratch {
     std::vector<Anchor> anchors;
+    std::vector<Anchor> sort_tmp;
     std::vector<int32_t> dp_score;
     std::vector<int32_t> dp_parent;
     std::vector<uint32_t> dp_seeds;
@@ -245,14 +246,69 @@ inline void chain_read_anchors_span(ChainScratch& sc,
     if (na == 0) return;
 
     if (na > 1) {
-        std::sort(anc_data, anc_data + na, [](const Anchor& a, const Anchor& b) {
-            uint64_t ka = (static_cast<uint64_t>(a.key) << 32) | a.ref_pos;
-            uint64_t kb = (static_cast<uint64_t>(b.key) << 32) | b.ref_pos;
+        auto anc_less = [](const Anchor& a, const Anchor& b) noexcept -> bool {
+            const uint64_t ka = (static_cast<uint64_t>(a.key) << 32) | a.ref_pos;
+            const uint64_t kb = (static_cast<uint64_t>(b.key) << 32) | b.ref_pos;
             if (ka != kb) return ka < kb;
-            uint64_t qa = (static_cast<uint64_t>(a.dir_q) << 16) | a.bin_id;
-            uint64_t qb = (static_cast<uint64_t>(b.dir_q) << 16) | b.bin_id;
+            const uint64_t qa = (static_cast<uint64_t>(a.dir_q) << 16) | a.bin_id;
+            const uint64_t qb = (static_cast<uint64_t>(b.dir_q) << 16) | b.bin_id;
             return qa < qb;
-        });
+        };
+        if (na < 512U) {
+            std::sort(anc_data, anc_data + na, anc_less);
+        } else {
+            uint32_t or_key = 0U, or_pos = 0U;
+            for (size_t u = 0; u < na; ++u) {
+                or_key |= anc_data[u].key;
+                or_pos |= anc_data[u].ref_pos;
+            }
+            sc.sort_tmp.resize(na);
+            Anchor* src = anc_data;
+            Anchor* dst = sc.sort_tmp.data();
+            bool swapped = false;
+            auto radix_pass = [&](uint32_t field_or, unsigned shift, bool use_key) noexcept {
+                if (((field_or >> shift) & 0xFFU) == 0U) return;
+                uint32_t cnt[256] = {0U};
+                if (use_key) {
+                    for (size_t u = 0; u < na; ++u) ++cnt[(src[u].key >> shift) & 0xFFU];
+                } else {
+                    for (size_t u = 0; u < na; ++u) ++cnt[(src[u].ref_pos >> shift) & 0xFFU];
+                }
+                uint32_t acc = 0U;
+                for (unsigned b = 0; b < 256U; ++b) {
+                    const uint32_t c_v = cnt[b];
+                    cnt[b] = acc;
+                    acc += c_v;
+                }
+                if (use_key) {
+                    for (size_t u = 0; u < na; ++u) dst[cnt[(src[u].key >> shift) & 0xFFU]++] = src[u];
+                } else {
+                    for (size_t u = 0; u < na; ++u) dst[cnt[(src[u].ref_pos >> shift) & 0xFFU]++] = src[u];
+                }
+                std::swap(src, dst);
+                swapped = !swapped;
+            };
+            radix_pass(or_pos, 0U, false);
+            radix_pass(or_pos, 8U, false);
+            radix_pass(or_pos, 16U, false);
+            radix_pass(or_pos, 24U, false);
+            radix_pass(or_key, 0U, true);
+            radix_pass(or_key, 8U, true);
+            radix_pass(or_key, 16U, true);
+            radix_pass(or_key, 24U, true);
+            if (swapped) std::memcpy(anc_data, src, na * sizeof(Anchor));
+            size_t t0 = 0;
+            while (t0 + 1 < na) {
+                if (anc_data[t0].key == anc_data[t0 + 1].key && anc_data[t0].ref_pos == anc_data[t0 + 1].ref_pos) {
+                    size_t t1 = t0 + 2;
+                    while (t1 < na && anc_data[t1].key == anc_data[t0].key && anc_data[t1].ref_pos == anc_data[t0].ref_pos) ++t1;
+                    std::sort(anc_data + t0, anc_data + t1, anc_less);
+                    t0 = t1;
+                } else {
+                    ++t0;
+                }
+            }
+        }
     }
 
     size_t i = 0;
@@ -320,9 +376,10 @@ inline void chain_read_anchors_span(ChainScratch& sc,
 
         size_t best_idx = 0;
         int32_t best_score = -1;
+        const int32_t base_indel_tol = std::max(CHAIN_BASE_INDEL, quant_tol);
         for (size_t u = 0; u < m; ++u) {
             const Anchor& au = anc_data[i + u];
-            const uint64_t au_rpos = static_cast<uint64_t>(au.ref_pos) << extra_shift;
+            const uint64_t au_rpos = (extra_shift == 0U) ? static_cast<uint64_t>(au.ref_pos) : (static_cast<uint64_t>(au.ref_pos) << extra_shift);
             int32_t cur_s = K_MER;
             int32_t cur_p = -1;
             uint32_t cur_n = 1;
@@ -330,41 +387,76 @@ inline void chain_read_anchors_span(ChainScratch& sc,
             uint32_t cur_sq = au.dir_q;
             uint16_t cur_sb = au.bin_id;
 
-            size_t look_lo = (u > static_cast<size_t>(CHAIN_LOOKBACK)) ? (u - static_cast<size_t>(CHAIN_LOOKBACK)) : 0;
-            for (size_t v = u; v-- > look_lo;) {
-                const Anchor& av = anc_data[i + v];
-                const uint64_t av_rpos = static_cast<uint64_t>(av.ref_pos) << extra_shift;
-                const uint64_t dr64 = au_rpos - av_rpos;
-                if (dr64 > static_cast<uint64_t>(CHAIN_MAX_GAP)) break; // anchors sorted by ref_pos
-                const uint32_t dr = static_cast<uint32_t>(dr64);
-                if (au.dir_q <= av.dir_q) continue;
-                uint32_t dq = au.dir_q - av.dir_q;
-                if (dq > static_cast<uint32_t>(CHAIN_MAX_GAP)) continue;
+            const size_t look_lo = (u > static_cast<size_t>(CHAIN_LOOKBACK)) ? (u - static_cast<size_t>(CHAIN_LOOKBACK)) : 0;
+            if (extra_shift == 0U) {
+                const uint32_t au_r32 = au.ref_pos;
+                const uint32_t au_q = au.dir_q;
+                for (size_t v = u; v-- > look_lo;) {
+                    const Anchor& av = anc_data[i + v];
+                    const uint32_t dr = au_r32 - av.ref_pos;
+                    if (dr > static_cast<uint32_t>(CHAIN_MAX_GAP)) break;
+                    if (au_q <= av.dir_q) continue;
+                    const uint32_t dq = au_q - av.dir_q;
+                    if (dq > static_cast<uint32_t>(CHAIN_MAX_GAP)) continue;
 
-                int32_t diff = static_cast<int32_t>(dr) - static_cast<int32_t>(dq);
-                int32_t adiff = (diff < 0) ? -diff : diff;
-                int32_t max_d = static_cast<int32_t>(std::max(dr, dq));
-                int32_t max_indel = std::max(std::max(CHAIN_BASE_INDEL, quant_tol), (max_d * 3) / 20);
-                if (adiff > max_indel) continue;
+                    const int32_t diff = static_cast<int32_t>(dr) - static_cast<int32_t>(dq);
+                    const int32_t adiff = (diff < 0) ? -diff : diff;
+                    const int32_t max_d = static_cast<int32_t>(dr > dq ? dr : dq);
+                    const int32_t max_indel = std::max(base_indel_tol, (max_d * 3) / 20);
+                    if (adiff > max_indel) continue;
 
-                int32_t gain = std::min<int32_t>(static_cast<int32_t>(dq), K_MER);
-                int32_t pen = 0;
-                if (adiff > quant_tol) {
-                    int32_t ex = adiff - quant_tol;
-                    pen = (ex >> 1) + (31 - std::countl_zero(static_cast<uint32_t>(ex)));
+                    const int32_t gain = (static_cast<int32_t>(dq) < K_MER) ? static_cast<int32_t>(dq) : K_MER;
+                    int32_t pen = 0;
+                    if (adiff > quant_tol) {
+                        const int32_t ex = adiff - quant_tol;
+                        pen = (ex >> 1) + (31 - std::countl_zero(static_cast<uint32_t>(ex)));
+                    }
+                    const int32_t cand = sc.dp_score[v] + gain - pen;
+                    if (cand > cur_s ||
+                        (cand == cur_s && (sc.dp_seeds[v] + 1 > cur_n ||
+                                           (sc.dp_seeds[v] + 1 == cur_n && sc.dp_start_r[v] < cur_sr)))) {
+                        cur_s = cand;
+                        cur_p = static_cast<int32_t>(v);
+                        cur_n = sc.dp_seeds[v] + 1;
+                        cur_sr = sc.dp_start_r[v];
+                        cur_sq = sc.dp_start_q[v];
+                        cur_sb = sc.dp_start_bin[v];
+                    }
                 }
-                int32_t cand = sc.dp_score[v] + gain - pen;
-                bool better = false;
-                if (cand > cur_s) better = true;
-                else if (cand == cur_s && sc.dp_seeds[v] + 1 > cur_n) better = true;
-                else if (cand == cur_s && sc.dp_seeds[v] + 1 == cur_n && sc.dp_start_r[v] < cur_sr) better = true;
-                if (better) {
-                    cur_s = cand;
-                    cur_p = static_cast<int32_t>(v);
-                    cur_n = sc.dp_seeds[v] + 1;
-                    cur_sr = sc.dp_start_r[v];
-                    cur_sq = sc.dp_start_q[v];
-                    cur_sb = sc.dp_start_bin[v];
+            } else {
+                for (size_t v = u; v-- > look_lo;) {
+                    const Anchor& av = anc_data[i + v];
+                    const uint64_t av_rpos = static_cast<uint64_t>(av.ref_pos) << extra_shift;
+                    const uint64_t dr64 = au_rpos - av_rpos;
+                    if (dr64 > static_cast<uint64_t>(CHAIN_MAX_GAP)) break;
+                    const uint32_t dr = static_cast<uint32_t>(dr64);
+                    if (au.dir_q <= av.dir_q) continue;
+                    const uint32_t dq = au.dir_q - av.dir_q;
+                    if (dq > static_cast<uint32_t>(CHAIN_MAX_GAP)) continue;
+
+                    const int32_t diff = static_cast<int32_t>(dr) - static_cast<int32_t>(dq);
+                    const int32_t adiff = (diff < 0) ? -diff : diff;
+                    const int32_t max_d = static_cast<int32_t>(std::max(dr, dq));
+                    const int32_t max_indel = std::max(base_indel_tol, (max_d * 3) / 20);
+                    if (adiff > max_indel) continue;
+
+                    const int32_t gain = std::min<int32_t>(static_cast<int32_t>(dq), K_MER);
+                    int32_t pen = 0;
+                    if (adiff > quant_tol) {
+                        const int32_t ex = adiff - quant_tol;
+                        pen = (ex >> 1) + (31 - std::countl_zero(static_cast<uint32_t>(ex)));
+                    }
+                    const int32_t cand = sc.dp_score[v] + gain - pen;
+                    if (cand > cur_s ||
+                        (cand == cur_s && (sc.dp_seeds[v] + 1 > cur_n ||
+                                           (sc.dp_seeds[v] + 1 == cur_n && sc.dp_start_r[v] < cur_sr)))) {
+                        cur_s = cand;
+                        cur_p = static_cast<int32_t>(v);
+                        cur_n = sc.dp_seeds[v] + 1;
+                        cur_sr = sc.dp_start_r[v];
+                        cur_sq = sc.dp_start_q[v];
+                        cur_sb = sc.dp_start_bin[v];
+                    }
                 }
             }
             sc.dp_score[u] = cur_s;
@@ -448,57 +540,60 @@ inline void chain_read_anchors_span(ChainScratch& sc,
         i = j;
     }
 
-    // Zero-constant intragenomic multi-locus repeat detection (both strands of each genome):
-    // A chain is an intragenomic multi-copy repeat iff >= half of the read's syncmers hitting
-    // that genome inside [start_bin, end_bin] also hit a non-adjacent bin outside [start_bin-1, end_bin+1].
-    if (!sc.chains.empty() && na >= 2) {
-        if (sc.rep_mark.size() < syncs.size()) sc.rep_mark.assign(syncs.size(), 0U);
-        size_t gi = 0, ci = 0;
-        while (gi < na && ci < sc.chains.size()) {
-            const uint32_t gk = anc_data[gi].key >> 1; // (is_decoy << 30) | eid (both strands adjacent)
-            size_t gj = gi + 1;
-            while (gj < na && (anc_data[gj].key >> 1) == gk) ++gj;
-            while (ci < sc.chains.size()) {
-                const uint32_t ceid = sc.chains[ci].entity_key & 0x7FFFFFFFU;
-                const uint32_t cdec = sc.chains[ci].entity_key >> 31;
-                const uint32_t cgk = (cdec << 30) | ceid;
-                if (cgk < gk) { ++ci; continue; }
-                if (cgk > gk) break;
-                auto& rc = sc.chains[ci];
-                constexpr uint32_t INTRA_REPEAT_BIN_PAD = 1U;
-                const uint32_t blo = (rc.start_bin > INTRA_REPEAT_BIN_PAD) ? (rc.start_bin - INTRA_REPEAT_BIN_PAD) : 0U;
-                const uint32_t bhi = static_cast<uint32_t>(rc.end_bin) + INTRA_REPEAT_BIN_PAD;
-                bool has_out = false;
-                for (size_t u = gi; u < gj; ++u) {
-                    const uint32_t b = anc_data[u].bin_id;
-                    if (b < blo || b > bhi) { has_out = true; break; }
-                }
-                if (has_out) {
-                    sc.rep_touched.clear();
-                    for (size_t u = gi; u < gj; ++u) {
-                        const uint32_t si = anc_data[u].sync_idx;
-                        if (si >= syncs.size()) continue;
-                        const uint32_t b = anc_data[u].bin_id;
-                        uint8_t bit = (b >= rc.start_bin && b <= rc.end_bin) ? 1U : ((b < blo || b > bhi) ? 2U : 0U);
-                        if (bit != 0U) {
-                            if (sc.rep_mark[si] == 0U) sc.rep_touched.push_back(si);
-                            sc.rep_mark[si] |= bit;
-                        }
-                    }
-                    uint32_t n_in = 0, n_both = 0;
-                    for (uint32_t si : sc.rep_touched) {
-                        const uint8_t m = sc.rep_mark[si];
-                        if (m & 1U) { ++n_in; if (m & 2U) ++n_both; }
-                        sc.rep_mark[si] = 0U;
-                    }
-                    constexpr double INTRA_REPEAT_FRAC = 0.5;
-                    if (n_in > 0U && static_cast<double>(n_both) >= INTRA_REPEAT_FRAC * static_cast<double>(n_in)) rc.is_intra_repeat = 1U;
-                }
-                ++ci;
-            }
-            gi = gj;
+}
+
+// Exact lazy intragenomic multi-locus repeat check for a single winning chain on already-sorted anc_data.
+inline uint8_t compute_chain_intra_repeat(const Anchor* anc_data, size_t na,
+                                          size_t n_syncs,
+                                          const ReadChain& rc,
+                                          ChainScratch& sc) {
+    if (!anc_data || na < 2U || n_syncs == 0U) return 0U;
+    const uint32_t ceid = rc.entity_key & 0x7FFFFFFFU;
+    const uint32_t cdec = rc.entity_key >> 31;
+    const uint32_t cgk = (cdec << 30) | ceid;
+    const uint32_t key_lo = cgk << 1;
+    const uint32_t key_hi = key_lo | 1U;
+    size_t lo = 0, hi = na;
+    while (lo < hi) {
+        const size_t mid = lo + ((hi - lo) >> 1);
+        if (anc_data[mid].key < key_lo) lo = mid + 1;
+        else hi = mid;
+    }
+    const size_t gi = lo;
+    if (gi >= na || anc_data[gi].key > key_hi) return 0U;
+    size_t gj = gi + 1;
+    while (gj < na && anc_data[gj].key <= key_hi) ++gj;
+    if (gj - gi < 2U) return 0U;
+
+    constexpr uint32_t INTRA_REPEAT_BIN_PAD = 1U;
+    const uint32_t blo = (rc.start_bin > INTRA_REPEAT_BIN_PAD) ? (rc.start_bin - INTRA_REPEAT_BIN_PAD) : 0U;
+    const uint32_t bhi = static_cast<uint32_t>(rc.end_bin) + INTRA_REPEAT_BIN_PAD;
+    bool has_out = false;
+    for (size_t u = gi; u < gj; ++u) {
+        const uint32_t b = anc_data[u].bin_id;
+        if (b < blo || b > bhi) { has_out = true; break; }
+    }
+    if (!has_out) return 0U;
+    if (sc.rep_mark.size() < n_syncs) sc.rep_mark.assign(n_syncs, 0U);
+    sc.rep_touched.clear();
+    for (size_t u = gi; u < gj; ++u) {
+        const uint32_t si = anc_data[u].sync_idx;
+        if (si >= n_syncs) continue;
+        const uint32_t b = anc_data[u].bin_id;
+        const uint8_t bit = (b >= rc.start_bin && b <= rc.end_bin) ? 1U : ((b < blo || b > bhi) ? 2U : 0U);
+        if (bit != 0U) {
+            if (sc.rep_mark[si] == 0U) sc.rep_touched.push_back(si);
+            sc.rep_mark[si] |= bit;
         }
     }
+    uint32_t n_in = 0, n_both = 0;
+    for (uint32_t si : sc.rep_touched) {
+        const uint8_t m = sc.rep_mark[si];
+        if (m & 1U) { ++n_in; if (m & 2U) ++n_both; }
+        sc.rep_mark[si] = 0U;
+    }
+    constexpr double INTRA_REPEAT_FRAC = 0.5;
+    return (n_in > 0U && static_cast<double>(n_both) >= INTRA_REPEAT_FRAC * static_cast<double>(n_in)) ? 1U : 0U;
 }
 
 
@@ -527,6 +622,169 @@ struct RadixQueryItem {
     uint8_t is_qdecoy = 0; // 1 for query-side complement-decoy lookup against target-only table
 };
 
+// Specialized 4-stage software-prefetched batch radix lookup (eliminates per-posting format/qdecoy/pos_shift branches).
+template <bool IsV2, bool HasQDecoy, bool HasPosShifts, bool Prefix64>
+inline uint64_t execute_batched_radix_gather_impl(std::vector<RadixQueryItem>& items,
+                                                  const uint32_t* max_q_per_slot,
+                                                  size_t n_slots,
+                                                  std::vector<Anchor>& out_pool,
+                                                  uint32_t* out_off,
+                                                  const RadixTableView& tbl,
+                                                  std::vector<uint32_t>& hit_idx,
+                                                  std::vector<uint64_t>& hit_val,
+                                                  const uint8_t* pos_shifts,
+                                                  uint32_t n_entities) {
+    const size_t n = items.size();
+    constexpr size_t PF = 24;
+    const int kshift = tbl.key_shift;
+    const uint32_t* __restrict__ p32 = tbl.prefix32;
+    const uint64_t* __restrict__ p64 = tbl.prefix64;
+    const uint32_t* __restrict__ ksuf = tbl.key_suf;
+    const uint64_t* __restrict__ tval = tbl.val;
+    const uint64_t* __restrict__ tov = tbl.overflow;
+
+    for (size_t i = 0; i < std::min(n, PF); ++i) {
+        const uint32_t pre = static_cast<uint32_t>((items[i].h >> kshift) >> 32);
+        if constexpr (Prefix64) prefetch_r(p64 + pre);
+        else prefetch_r(p32 + pre);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (i + PF < n) {
+            const uint32_t npre = static_cast<uint32_t>((items[i + PF].h >> kshift) >> 32);
+            if constexpr (Prefix64) prefetch_r(p64 + npre);
+            else prefetch_r(p32 + npre);
+        }
+        if constexpr (!HasQDecoy) {
+            if (items[i].is_qdecoy != 0U) {
+                items[i].lo = 0ULL;
+                items[i].hi = 0ULL;
+                items[i].suf = 0U;
+                continue;
+            }
+        }
+        const uint64_t key = items[i].h >> kshift;
+        const uint32_t pre = static_cast<uint32_t>(key >> 32);
+        const uint32_t suf = static_cast<uint32_t>(key & 0xFFFFFFFFULL);
+        if constexpr (Prefix64) {
+            items[i].lo = p64[pre];
+            items[i].hi = p64[pre + 1U];
+        } else {
+            items[i].lo = static_cast<uint64_t>(p32[pre]);
+            items[i].hi = static_cast<uint64_t>(p32[pre + 1U]);
+        }
+        items[i].suf = suf;
+    }
+
+    hit_idx.clear();
+    for (size_t i = 0; i < std::min(n, PF); ++i) {
+        const uint64_t lo = items[i].lo, hi = items[i].hi;
+        if (lo < hi) prefetch_r(ksuf + tbl.interp_pos(lo, hi, items[i].suf));
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (i + PF < n) {
+            const uint64_t nlo = items[i + PF].lo, nhi = items[i + PF].hi;
+            if (nlo < nhi) prefetch_r(ksuf + tbl.interp_pos(nlo, nhi, items[i + PF].suf));
+        }
+        const uint64_t lo = items[i].lo, hi = items[i].hi;
+        if (lo == hi) continue;
+        const uint64_t pos = tbl.find_in_bucket(lo, hi, items[i].suf);
+        if (pos != UINT64_MAX) {
+            if constexpr (HasQDecoy) {
+                if (items[i].is_qdecoy != 0U && tbl.has_rev_target(pos)) continue;
+            }
+            items[i].lo = pos;
+            hit_idx.push_back(static_cast<uint32_t>(i));
+        }
+    }
+
+    const size_t nh = hit_idx.size();
+    if (nh == 0) return 0ULL;
+
+    hit_val.resize(nh);
+    for (size_t k = 0; k < std::min(nh, PF); ++k) {
+        prefetch_r(tval + items[hit_idx[k]].lo);
+    }
+    for (size_t k = 0; k < nh; ++k) {
+        if (k + PF < nh) prefetch_r(tval + items[hit_idx[k + PF]].lo);
+        const uint64_t v = tval[items[hit_idx[k]].lo];
+        hit_val[k] = v;
+        if ((v & MULTI_BIT) != 0ULL) {
+            const uint64_t off = IsV2 ? overflow_off_v2(v) : overflow_off_v3(v);
+            prefetch_r(tov + off);
+        }
+    }
+
+    uint32_t cur[64];
+    for (size_t s = 0; s < n_slots; ++s) out_off[s] = 0U;
+    uint64_t dirty_mask = 0ULL;
+    for (size_t k = 0; k < nh; ++k) {
+        const uint8_t ms = items[hit_idx[k]].mate_slot;
+        const uint64_t v = hit_val[k];
+        const uint32_t cnt = ((v & MULTI_BIT) == 0ULL) ? 1U : (IsV2 ? overflow_cnt_v2(v) : overflow_cnt_v3(v));
+        out_off[ms] += cnt;
+        dirty_mask |= (1ULL << ms);
+    }
+    uint32_t total = 0U;
+    for (size_t s = 0; s < n_slots; ++s) {
+        const uint32_t c = out_off[s];
+        out_off[s] = total;
+        cur[s] = total;
+        total += c;
+    }
+    out_off[n_slots] = total;
+    out_pool.resize(total);
+    Anchor* __restrict__ dst_base = out_pool.data();
+    for (size_t k = 0; k < nh; ++k) {
+        const RadixQueryItem& it = items[hit_idx[k]];
+        const uint64_t v = hit_val[k];
+        Anchor* __restrict__ dst = dst_base + cur[it.mate_slot];
+        const uint32_t max_q = max_q_per_slot[it.mate_slot];
+        const uint32_t sidx = it.sync_idx;
+        const uint64_t* ptr = &v;
+        uint32_t cnt = 1U;
+        if ((v & MULTI_BIT) != 0ULL) {
+            const uint64_t off = IsV2 ? overflow_off_v2(v) : overflow_off_v3(v);
+            cnt = IsV2 ? overflow_cnt_v2(v) : overflow_cnt_v3(v);
+            ptr = tov + off;
+        }
+        cur[it.mate_slot] += cnt;
+        const bool qdec = HasQDecoy ? (it.is_qdecoy != 0U) : false;
+        const uint32_t out_sidx = qdec ? UINT32_MAX : sidx;
+        const uint32_t it_pos = it.pos;
+        const uint8_t it_rev = it.is_rev;
+        for (uint32_t c = 0; c < cnt; ++c) {
+            const uint64_t p = ptr[c];
+            uint32_t eid, pos_q;
+            uint16_t bin_id;
+            uint8_t p_rev, p_dec;
+            if constexpr (IsV2) {
+                eid = post_entity_v2(p);
+                pos_q = post_pos_q_v2(p);
+                bin_id = static_cast<uint16_t>(post_bin_v2(p));
+                p_rev = static_cast<uint8_t>((p >> 28) & 1ULL);
+                p_dec = static_cast<uint8_t>((p >> 29) & 1ULL);
+            } else {
+                eid = post_entity_v3(p);
+                pos_q = post_pos_q_v3(p);
+                bin_id = static_cast<uint16_t>(post_bin_v3(p));
+                p_rev = static_cast<uint8_t>((p >> 61) & 1ULL);
+                p_dec = static_cast<uint8_t>((p >> 62) & 1ULL);
+            }
+            const uint8_t orient = static_cast<uint8_t>(it_rev ^ p_rev);
+            uint32_t rpos;
+            if constexpr (HasPosShifts) {
+                const uint8_t pshift = (eid < n_entities) ? pos_shifts[eid] : POS_SHIFT_MIN;
+                rpos = (pshift <= 7U) ? static_cast<uint32_t>(pos_q << pshift) : pos_q;
+            } else {
+                rpos = static_cast<uint32_t>(pos_q << POS_SHIFT_MIN);
+            }
+            const uint32_t dq = (orient == 0U) ? it_pos : (max_q - it_pos);
+            dst[c] = Anchor{make_anchor_key(eid, qdec || (p_dec != 0U), orient), rpos, dq, bin_id, out_sidx};
+        }
+    }
+    return dirty_mask;
+}
+
 // 4-stage software-prefetched batch radix lookup for a list of query syncmers into per-mate anchor vectors.
 // Produces anchors in exact input order for each mate_slot (100% deterministic, byte-identical to sequential lookup).
 inline uint64_t execute_batched_radix_gather(std::vector<RadixQueryItem>& items,
@@ -539,126 +797,38 @@ inline uint64_t execute_batched_radix_gather(std::vector<RadixQueryItem>& items,
                                              std::vector<uint64_t>& hit_val,
                                              const uint8_t* pos_shifts = nullptr,
                                              uint32_t n_entities = 0) {
-    const size_t n = items.size();
-    if (!tbl.valid || n == 0) return 0ULL;
-    constexpr size_t PF = 24;
-    const int kshift = tbl.key_shift;
-    const uint32_t fmt_ver = tbl.format_version;
-
-    // Stage 1: prefix[pre..pre+1] lookup with lookahead prefetch.
-    for (size_t i = 0; i < std::min(n, PF); ++i) {
-        tbl.prefetch_prefix(items[i].h);
+    if (!tbl.valid || items.empty()) return 0ULL;
+    const bool is_v2 = (tbl.format_version == FORMAT_VERSION_V2);
+    const bool has_qd = (tbl.rev_mask != nullptr);
+    const bool has_ps = (pos_shifts != nullptr);
+    const bool pref64 = (tbl.prefix64 != nullptr);
+    if (is_v2 && !has_qd && !has_ps) {
+        return pref64
+            ? execute_batched_radix_gather_impl<true, false, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
+            : execute_batched_radix_gather_impl<true, false, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
     }
-    for (size_t i = 0; i < n; ++i) {
-        if (i + PF < n) tbl.prefetch_prefix(items[i + PF].h);
-        if (items[i].is_qdecoy != 0U && tbl.rev_mask == nullptr) {
-            items[i].lo = 0ULL;
-            items[i].hi = 0ULL;
-            items[i].suf = 0U;
-            continue;
-        }
-        uint64_t key = items[i].h >> kshift;
-        uint32_t pre = static_cast<uint32_t>(key >> 32);
-        uint32_t suf = static_cast<uint32_t>(key & 0xFFFFFFFFULL);
-        uint64_t lo = tbl.get_prefix(pre);
-        uint64_t hi = tbl.get_prefix(pre + 1U);
-        items[i].lo = lo;
-        items[i].hi = hi;
-        items[i].suf = suf;
+    if (!is_v2 && !has_qd && !has_ps) {
+        return pref64
+            ? execute_batched_radix_gather_impl<false, false, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
+            : execute_batched_radix_gather_impl<false, false, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
     }
-
-    // Stage 2: key_suf search (prefetching first cache line / midpoint ahead) -> compact hits.
-    hit_idx.clear();
-    for (size_t i = 0; i < std::min(n, PF); ++i) {
-        uint64_t lo = items[i].lo, hi = items[i].hi;
-        if (lo < hi) prefetch_r(tbl.key_suf + tbl.interp_pos(lo, hi, items[i].suf));
+    if (!is_v2 && has_qd && !has_ps) {
+        return pref64
+            ? execute_batched_radix_gather_impl<false, true, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
+            : execute_batched_radix_gather_impl<false, true, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
     }
-    for (size_t i = 0; i < n; ++i) {
-        if (i + PF < n) {
-            uint64_t nlo = items[i + PF].lo, nhi = items[i + PF].hi;
-            if (nlo < nhi) prefetch_r(tbl.key_suf + tbl.interp_pos(nlo, nhi, items[i + PF].suf));
-        }
-        uint64_t lo = items[i].lo, hi = items[i].hi;
-        if (lo == hi) continue;
-        uint64_t pos = tbl.find_in_bucket(lo, hi, items[i].suf);
-        if (pos != UINT64_MAX) {
-            if (items[i].is_qdecoy != 0U && tbl.has_rev_target(pos)) continue;
-            items[i].lo = pos;
-            hit_idx.push_back(static_cast<uint32_t>(i));
-        }
+    if (!is_v2 && has_qd && has_ps) {
+        return pref64
+            ? execute_batched_radix_gather_impl<false, true, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
+            : execute_batched_radix_gather_impl<false, true, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities);
     }
-
-    const size_t nh = hit_idx.size();
-    if (nh == 0) return 0ULL;
-
-    // Stage 3: val[pos] fetch with prefetch ahead, and prefetch overflow for multi-posting hits.
-    hit_val.resize(nh);
-    for (size_t k = 0; k < std::min(nh, PF); ++k) {
-        prefetch_r(tbl.val + items[hit_idx[k]].lo);
-    }
-    for (size_t k = 0; k < nh; ++k) {
-        if (k + PF < nh) prefetch_r(tbl.val + items[hit_idx[k + PF]].lo);
-        uint64_t v = tbl.val[items[hit_idx[k]].lo];
-        hit_val[k] = v;
-        if ((v & MULTI_BIT) != 0ULL) {
-            uint64_t off = 0ULL;
-            uint32_t cnt = 0U;
-            decode_overflow_hdr(fmt_ver, v, off, cnt);
-            prefetch_r(tbl.overflow + off);
-        }
-    }
-
-    // Stage 4: 2-pass count + scatter into one flat anchor pool (zero per-slot vector bloat,
-    // exact sync_idx order preserved within each mate_slot).
-    uint32_t cur[64];
-    for (size_t s = 0; s < n_slots; ++s) out_off[s] = 0U;
-    uint64_t dirty_mask = 0ULL;
-    for (size_t k = 0; k < nh; ++k) {
-        uint8_t ms = items[hit_idx[k]].mate_slot;
-        uint64_t v = hit_val[k];
-        uint32_t cnt = 1U;
-        if ((v & MULTI_BIT) != 0ULL) {
-            uint64_t off = 0ULL;
-            decode_overflow_hdr(fmt_ver, v, off, cnt);
-        }
-        out_off[ms] += cnt;
-        dirty_mask |= (1ULL << ms);
-    }
-    uint32_t total = 0U;
-    for (size_t s = 0; s < n_slots; ++s) {
-        uint32_t c = out_off[s];
-        out_off[s] = total;
-        cur[s] = total;
-        total += c;
-    }
-    out_off[n_slots] = total;
-    out_pool.resize(total);
-    Anchor* const dst_base = out_pool.data();
-    for (size_t k = 0; k < nh; ++k) {
-        const RadixQueryItem& it = items[hit_idx[k]];
-        const uint64_t v = hit_val[k];
-        Anchor* dst = dst_base + cur[it.mate_slot];
-        const uint32_t max_q = max_q_per_slot[it.mate_slot];
-        const uint32_t sidx = it.sync_idx;
-        const uint64_t* ptr = &v;
-        uint32_t cnt = 1;
-        if ((v & MULTI_BIT) != 0ULL) {
-            uint64_t off = 0ULL;
-            decode_overflow_hdr(fmt_ver, v, off, cnt);
-            ptr = tbl.overflow + off;
-        }
-        cur[it.mate_slot] += cnt;
-        const bool qdec = (it.is_qdecoy != 0U);
-        for (uint32_t c = 0; c < cnt; ++c) {
-            const DecodedPosting dp = decode_posting(fmt_ver, ptr[c]);
-            const uint8_t pshift = (pos_shifts != nullptr && dp.entity_id < n_entities) ? pos_shifts[dp.entity_id] : POS_SHIFT_MIN;
-            const uint8_t orient = static_cast<uint8_t>(it.is_rev ^ dp.is_rev);
-            const uint32_t rpos = (pshift <= 7U) ? static_cast<uint32_t>(dp.pos_q << pshift) : dp.pos_q;
-            const uint32_t dq = (orient == 0) ? it.pos : (max_q - it.pos);
-            dst[c] = Anchor{make_anchor_key(dp.entity_id, qdec || (dp.is_decoy != 0U), orient), rpos, dq, dp.bin_id, qdec ? UINT32_MAX : sidx};
-        }
-    }
-    return dirty_mask;
+    return is_v2
+        ? (pref64
+            ? execute_batched_radix_gather_impl<true, true, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
+            : execute_batched_radix_gather_impl<true, true, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities))
+        : (pref64
+            ? execute_batched_radix_gather_impl<false, false, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
+            : execute_batched_radix_gather_impl<false, false, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities));
 }
 
 inline bool is_concordant_fr(const ReadChain& a, const ReadChain& b) noexcept {

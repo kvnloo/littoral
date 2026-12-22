@@ -1,6 +1,7 @@
 """Native C++20 backend locator and portable just-in-time compiler."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 import platform
@@ -10,9 +11,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 NATIVE_DIR = Path(__file__).resolve().parent / "_native"
+ZLIB_NG_DIR = NATIVE_DIR / "zlib_ng"
 SOURCE_FILES = (
     "io_util.hpp",
     "types.hpp",
@@ -22,6 +24,64 @@ SOURCE_FILES = (
     "stream_index.hpp",
     "profiler.hpp",
     "main.cpp",
+)
+
+_ZNG_CORE_SRCS = (
+    "adler32.c",
+    "cpu_features.c",
+    "crc32.c",
+    "crc32_braid_comb.c",
+    "deflate.c",
+    "deflate_fast.c",
+    "deflate_huff.c",
+    "deflate_medium.c",
+    "deflate_quick.c",
+    "deflate_rle.c",
+    "deflate_slow.c",
+    "deflate_stored.c",
+    "functable.c",
+    "inflate.c",
+    "inftrees.c",
+    "insert_string.c",
+    "insert_string_roll.c",
+    "trees.c",
+    "zutil.c",
+)
+
+_ZNG_GENERIC_BASE_SRCS = (
+    "arch/generic/adler32_c.c",
+    "arch/generic/adler32_fold_c.c",
+    "arch/generic/crc32_braid_c.c",
+    "arch/generic/crc32_chorba_c.c",
+    "arch/generic/crc32_fold_c.c",
+)
+
+_ZNG_GENERIC_FALLBACK_SRCS = (
+    "arch/generic/chunkset_c.c",
+    "arch/generic/compare256_c.c",
+    "arch/generic/slide_hash_c.c",
+)
+
+_ZNG_X86_SRCS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("arch/x86/x86_features.c", ()),
+    ("arch/x86/chunkset_sse2.c", ()),
+    ("arch/x86/chorba_sse2.c", ()),
+    ("arch/x86/compare256_sse2.c", ()),
+    ("arch/x86/slide_hash_sse2.c", ()),
+    ("arch/x86/adler32_ssse3.c", ("-mssse3",)),
+    ("arch/x86/chunkset_ssse3.c", ("-mssse3",)),
+    ("arch/x86/chorba_sse41.c", ("-msse4.1",)),
+    ("arch/x86/adler32_sse42.c", ("-msse4.2",)),
+    ("arch/x86/crc32_pclmulqdq.c", ("-msse4.2", "-mpclmul")),
+    ("arch/x86/slide_hash_avx2.c", ("-mavx2", "-mbmi2")),
+    ("arch/x86/chunkset_avx2.c", ("-mavx2", "-mbmi2")),
+    ("arch/x86/compare256_avx2.c", ("-mavx2", "-mbmi2")),
+    ("arch/x86/adler32_avx2.c", ("-mavx2", "-mbmi2")),
+)
+
+_ZNG_ARM64_SRCS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("arch/arm/arm_features.c", ()),
+    ("arch/arm/crc32_armv8.c", ("-march=armv8-a+crc",)),
 )
 
 _SYSTEM_LIB_DIRS = frozenset({
@@ -60,12 +120,36 @@ _ZLIB_NG_PROBE_CODE = (
 )
 
 
+def _vendored_zng_files() -> List[Path]:
+    if not ZLIB_NG_DIR.is_dir():
+        return []
+    return sorted(
+        p for p in ZLIB_NG_DIR.rglob("*")
+        if p.is_file() and p.suffix in (".c", ".h")
+    )
+
+
+def _vendored_zng_digest() -> str:
+    h = hashlib.sha256()
+    for p in _vendored_zng_files():
+        rel = p.relative_to(ZLIB_NG_DIR).as_posix()
+        h.update(rel.encode("ascii"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def _source_digest() -> str:
     h = hashlib.sha256()
     for name in SOURCE_FILES:
         h.update(name.encode("ascii"))
         h.update(b"\0")
         h.update((NATIVE_DIR / name).read_bytes())
+    for p in _vendored_zng_files():
+        rel = "zlib_ng/" + p.relative_to(ZLIB_NG_DIR).as_posix()
+        h.update(rel.encode("ascii"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
     return h.hexdigest()[:16]
 
 
@@ -85,6 +169,35 @@ def _pick_compiler() -> str:
     )
 
 
+def _pick_c_compiler(cxx: str) -> Optional[str]:
+    env_cc = os.environ.get("CC")
+    if env_cc:
+        found = shutil.which(env_cc)
+        if found:
+            return found
+    cxx_path = Path(cxx)
+    name = cxx_path.name
+    sibling_names: List[str] = []
+    if "clang++" in name:
+        sibling_names.append(name.replace("clang++", "clang"))
+    if "g++" in name:
+        sibling_names.append(name.replace("g++", "gcc"))
+    if name == "c++":
+        sibling_names.append("cc")
+    for sname in sibling_names:
+        cand = cxx_path.parent / sname
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+        found = shutil.which(sname)
+        if found:
+            return found
+    for cand in ("cc", "gcc", "clang"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    return None
+
+
 def _probe_openmp(cxx: str) -> bool:
     """Return True if the selected compiler supports OpenMP compile + link."""
     if sys.platform == "darwin" or os.environ.get("LITTORAL_NO_OPENMP") == "1":
@@ -100,6 +213,45 @@ def _probe_openmp(cxx: str) -> bool:
             text=True,
         )
         return proc.returncode == 0
+
+
+def _probe_c_header(cc: str, header: str) -> bool:
+    code = f"#include <{header}>\nint main(void){{ return 0; }}\n"
+    with tempfile.TemporaryDirectory(prefix="littoral_chdr_") as td:
+        src = Path(td) / "t.c"
+        obj = Path(td) / "t.o"
+        src.write_text(code, encoding="utf-8")
+        proc = subprocess.run([cc, "-std=c11", "-c", str(src), "-o", str(obj)], capture_output=True, text=True)
+        return proc.returncode == 0
+
+
+def _probe_c_flag(cc: str, flag: str) -> bool:
+    with tempfile.TemporaryDirectory(prefix="littoral_cflg_") as td:
+        src = Path(td) / "t.c"
+        obj = Path(td) / "t.o"
+        src.write_text("int littoral_flag_probe(void){ return 0; }\n", encoding="utf-8")
+        proc = subprocess.run([cc, "-std=c11", flag, "-c", str(src), "-o", str(obj)], capture_output=True, text=True)
+        return proc.returncode == 0
+
+
+def _probe_ld_export_symbol(cxx: str, symbol: str) -> List[str]:
+    """Return Linux linker flags exporting `symbol` in .dynsym for static vendored libraries."""
+    if not sys.platform.startswith("linux"):
+        return []
+    code = f'extern "C" int {symbol}() {{ return 0; }} int main() {{ return {symbol}(); }}\n'
+    with tempfile.TemporaryDirectory(prefix="littoral_ldexp_") as td:
+        src = Path(td) / "t.cpp"
+        out = Path(td) / "t"
+        src.write_text(code, encoding="utf-8")
+        for flag in (f"-Wl,--export-dynamic-symbol={symbol}", "-rdynamic"):
+            proc = subprocess.run(
+                [cxx, "-std=c++20", "-fPIE", "-pie", str(src), flag, "-o", str(out)],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode == 0:
+                return [flag]
+    return []
 
 
 def _is_system_lib_dir(d: Path) -> bool:
@@ -182,6 +334,19 @@ def _lib_subdirs(prefix: Path) -> List[Path]:
     return [d for d in cands if d.is_dir()]
 
 
+def _run_zng_probe(cxx: str, cflags: Sequence[str], ldflags: Sequence[str]) -> bool:
+    with tempfile.TemporaryDirectory(prefix="littoral_zng_") as td:
+        src = Path(td) / "t.cpp"
+        out = Path(td) / "t"
+        src.write_text(_ZLIB_NG_PROBE_CODE, encoding="utf-8")
+        cmd = [cxx, "-std=c++20", *cflags, str(src), *ldflags, "-o", str(out)]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            return False
+        run_proc = subprocess.run([str(out)], capture_output=True, text=True)
+        return run_proc.returncode == 0
+
+
 def _try_compile_and_run_zng(
     cxx: str,
     inc_dirs: List[Path],
@@ -196,18 +361,8 @@ def _try_compile_and_run_zng(
         if _has_shared_lib(d, "z-ng") and not _is_system_lib_dir(d):
             ldflags.append(f"-Wl,-rpath,{d}")
     ldflags.append("-lz-ng")
-
-    with tempfile.TemporaryDirectory(prefix="littoral_zng_") as td:
-        src = Path(td) / "t.cpp"
-        out = Path(td) / "t"
-        src.write_text(_ZLIB_NG_PROBE_CODE, encoding="utf-8")
-        cmd = [cxx, "-std=c++20", *cflags, str(src), *ldflags, "-o", str(out)]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        if proc.returncode != 0:
-            return None
-        run_proc = subprocess.run([str(out)], capture_output=True, text=True)
-        if run_proc.returncode != 0:
-            return None
+    if not _run_zng_probe(cxx, cflags, ldflags):
+        return None
     return cflags, ldflags
 
 
@@ -221,7 +376,7 @@ def _probe_zlib_ng(cxx: str, inc_dir: Optional[Path] = None, lib_dir: Optional[P
 
 
 def _detect_zlib_ng(cxx: str) -> Optional[Tuple[List[str], List[str]]]:
-    """Auto-detect zlib-ng across pkg-config, conda/venv/prefix, and system paths."""
+    """Auto-detect system zlib-ng across pkg-config, conda/venv/prefix, and system paths."""
     if os.environ.get("LITTORAL_NO_ZLIB_NG") == "1":
         return None
     candidates: List[Tuple[List[Path], List[Path]]] = []
@@ -252,6 +407,119 @@ def _detect_zlib_ng(cxx: str) -> Optional[Tuple[List[str], List[str]]]:
     return None
 
 
+def _cache_root() -> Path:
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else (Path.home() / ".cache")
+    return base / "littoral"
+
+
+def _build_vendored_zlib_ng(cxx: str) -> Optional[Tuple[List[str], List[str]]]:
+    """Compile bundled zlib-ng 2.3.3 C subset into a cached static archive with runtime SIMD dispatch."""
+    if os.environ.get("LITTORAL_NO_ZLIB_NG") == "1":
+        return None
+    if not (ZLIB_NG_DIR / "zlib-ng.h").is_file():
+        return None
+    cc = _pick_c_compiler(cxx)
+    ar = shutil.which("ar")
+    if not cc or not ar:
+        return None
+
+    mach = platform.machine().lower()
+    is_x86_64 = mach in ("x86_64", "amd64")
+    is_arm64 = mach in ("aarch64", "arm64")
+
+    cc_sig = hashlib.sha256(f"{cc}:{sys.platform}:{mach}".encode("utf-8")).hexdigest()[:10]
+    zng_sig = _vendored_zng_digest()
+    archive_path = _cache_root() / f"zng-{sys.platform}-{mach}-{cc_sig}-{zng_sig}" / "libzng_vendored.a"
+
+    export_flags = _probe_ld_export_symbol(cxx, "zng_inflate")
+    cflags = ["-I", str(ZLIB_NG_DIR)]
+    ldflags = [str(archive_path), *export_flags]
+
+    if archive_path.is_file() and _run_zng_probe(cxx, cflags, ldflags):
+        return cflags, ldflags
+
+    defs: List[str] = [
+        "-DZLIBNG_NATIVE_API",
+        "-DWITH_OPTIM",
+        "-DHAVE_ATTRIBUTE_ALIGNED",
+        "-DHAVE_BUILTIN_ASSUME_ALIGNED",
+        "-DHAVE_BUILTIN_CTZ",
+        "-DHAVE_BUILTIN_CTZLL",
+        "-DHAVE_VISIBILITY_HIDDEN",
+        "-DHAVE_VISIBILITY_INTERNAL",
+    ]
+    if sys.platform.startswith("linux"):
+        defs += ["-D_LARGEFILE64_SOURCE=1", "-D__USE_LARGEFILE64"]
+
+    compile_units: List[Tuple[str, Tuple[str, ...]]] = [
+        (s, ()) for s in (*_ZNG_CORE_SRCS, *_ZNG_GENERIC_BASE_SRCS)
+    ]
+
+    if is_x86_64:
+        defs += [
+            "-DHAVE_CPUID_GNU",
+            "-DX86_FEATURES",
+            "-DX86_SSE2",
+            "-DX86_SSSE3",
+            "-DX86_SSE41",
+            "-DX86_SSE42",
+            "-DX86_PCLMULQDQ_CRC",
+            "-DX86_AVX2",
+        ]
+        compile_units.extend(_ZNG_X86_SRCS)
+    elif is_arm64:
+        defs += ["-DARM_FEATURES", "-DARM_CRC32", "-DWITH_ALL_FALLBACKS"]
+        if sys.platform.startswith("linux") and _probe_c_header(cc, "sys/auxv.h"):
+            defs += ["-DHAVE_SYS_AUXV_H", "-DARM_AUXV_HAS_CRC32"]
+        if _probe_c_header(cc, "arm_acle.h"):
+            defs += ["-DHAVE_ARM_ACLE_H", "-DARM_CRC32_INTRIN"]
+        crc_flag = ("-march=armv8-a+crc",) if _probe_c_flag(cc, "-march=armv8-a+crc") else ()
+        for src_rel, extra in _ZNG_ARM64_SRCS:
+            compile_units.append((src_rel, crc_flag if src_rel.endswith("crc32_armv8.c") else extra))
+        compile_units.extend((s, ()) for s in _ZNG_GENERIC_FALLBACK_SRCS)
+    else:
+        defs.append("-DDISABLE_RUNTIME_CPU_DETECTION")
+        compile_units.extend((s, ()) for s in _ZNG_GENERIC_FALLBACK_SRCS)
+
+    base_c_flags: List[str] = [
+        cc, "-std=c11", "-O3", "-ffp-contract=off", "-DNDEBUG",
+        "-Wall", "-Wextra", "-I", str(ZLIB_NG_DIR), *defs,
+    ]
+    if sys.platform.startswith("linux"):
+        base_c_flags.append("-fPIE")
+
+    with tempfile.TemporaryDirectory(prefix="littoral_zng_bld_") as td:
+        td_path = Path(td)
+
+        def _compile_one(unit: Tuple[str, Tuple[str, ...]]) -> Path:
+            rel, extra = unit
+            obj = td_path / (rel.replace("/", "_") + ".o")
+            cmd = [*base_c_flags, *extra, "-c", str(ZLIB_NG_DIR / rel), "-o", str(obj)]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise RuntimeError(f"Failed compiling vendored zlib-ng {rel}:\n{proc.stderr}")
+            return obj
+
+        try:
+            max_workers = max(1, min(8, os.cpu_count() or 1))
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                objs = list(pool.map(_compile_one, compile_units))
+            archive_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_ar = archive_path.with_suffix(f".a.tmp.{os.getpid()}")
+            proc = subprocess.run([ar, "rcs", str(tmp_ar), *(str(o) for o in objs)], capture_output=True, text=True)
+            if proc.returncode != 0:
+                tmp_ar.unlink(missing_ok=True)
+                return None
+            os.replace(tmp_ar, archive_path)
+        except Exception:
+            return None
+
+    if not _run_zng_probe(cxx, cflags, ldflags):
+        return None
+    return cflags, ldflags
+
+
 def _detect_zlib_fallback() -> Tuple[List[str], List[str]]:
     """Return include/link flags for standard system or prefix zlib (-lz)."""
     cflags: List[str] = []
@@ -279,10 +547,8 @@ def _env_variant_tag() -> str:
 
 
 def _cache_binary_path(digest: str) -> Path:
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    base = Path(xdg) if xdg else (Path.home() / ".cache")
     tag = f"{sys.platform}-{platform.machine()}-{digest}{_env_variant_tag()}"
-    return base / "littoral" / tag / "littoral"
+    return _cache_root() / tag / "littoral"
 
 
 def build_native(force: bool = False, output_path: Optional[Path] = None) -> Path:
@@ -300,6 +566,8 @@ def build_native(force: bool = False, output_path: Optional[Path] = None) -> Pat
     if _probe_openmp(cxx):
         cmd.append("-fopenmp")
     zng_flags = _detect_zlib_ng(cxx)
+    if zng_flags is None:
+        zng_flags = _build_vendored_zlib_ng(cxx)
     if zng_flags is not None:
         z_cflags, z_ldflags = zng_flags
         cmd.append("-DLITTORAL_USE_ZLIB_NG")

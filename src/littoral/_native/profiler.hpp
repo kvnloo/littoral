@@ -142,6 +142,18 @@ struct ShRawKeyHash {
     }
 };
 
+// Cap one fragment's OOA evidence weight at e4 = 4096 while preserving its survival ratio y4 / e4. Clamping y4 and e4
+// independently would push y4 / e4 toward 1 on ultra-long reads (more than 4096 eligible quarter-trials).
+inline void cap_ooa_evidence(uint64_t& y4, uint64_t& e4, uint64_t& nd) noexcept {
+    constexpr uint64_t cap = 4096ULL;
+    if (e4 > cap) {
+        y4 = (y4 * cap) / e4;
+        nd = (nd * cap + e4 / 2ULL) / e4;
+        e4 = cap;
+    }
+    y4 = std::min(y4, e4);
+}
+
 inline uint64_t ooa_e2nd16_weight(uint64_t e4, uint64_t nd, bool is_pe) noexcept {
     const uint64_t ee = e4 * e4;
     if (e4 <= 4ULL || nd <= 1ULL) return ee;
@@ -2510,15 +2522,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
             scan_mate_cond(ts.s2[k], ts.h2[k], ts.s1[k], ts.h1[k], true,  y4, e4);
         }
         if (e4 > 0ULL) {
-            if (e4 > 4096ULL) {
-                y4 = (y4 * 4096ULL) / e4;
-                e4 = 4096ULL;
-            }
-            if (y4 > e4) y4 = e4;
+            uint64_t hnd = (e4 + 2ULL) / 4ULL;
+            pdetail::cap_ooa_evidence(y4, e4, hnd);
             ts.host_ooa_n += 1ULL;
             ts.host_ooa_y4 += y4;
             ts.host_ooa_e4 += e4;
-            const uint64_t hnd = (e4 + 2ULL) / 4ULL;
             ts.host_ooa_nd += hnd;
             ts.host_ooa_yy16 += y4 * y4;
             ts.host_ooa_ye16 += y4 * e4;
@@ -2931,9 +2939,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
                     if (is_sp_uniq) {
                         if (h.ani_e4 > 0) {
-                            uint64_t e4 = std::min<uint64_t>(h.ani_e4, 4096ULL);
-                            uint64_t y4 = std::min<uint64_t>(h.ani_y4, e4);
-                            const uint64_t ndc = std::min<uint64_t>(h.ani_nd, 4096ULL);
+                            uint64_t y4 = h.ani_y4, e4 = h.ani_e4, ndc = h.ani_nd;
+                            pdetail::cap_ooa_evidence(y4, e4, ndc);
                             gs.ooa_n += 1; gs.ooa_nd += ndc;
                             gs.ooa_y4 += y4; gs.ooa_e4 += e4;
                             gs.ooa_yy16 += y4 * y4; gs.ooa_ye16 += y4 * e4; gs.ooa_ee16 += e4 * e4;
@@ -2950,9 +2957,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     } else {
                         auto& ma = ts.sh_grps.groups[cur_grp_id].get_g(g);
                         if (h.ani_e4 > 0) {
-                            uint64_t e4 = std::min<uint64_t>(h.ani_e4, 4096ULL);
-                            uint64_t y4 = std::min<uint64_t>(h.ani_y4, e4);
-                            const uint64_t ndc = std::min<uint64_t>(h.ani_nd, 4096ULL);
+                            uint64_t y4 = h.ani_y4, e4 = h.ani_e4, ndc = h.ani_nd;
+                            pdetail::cap_ooa_evidence(y4, e4, ndc);
                             ma.n += 1; ma.y4 += y4; ma.e4 += e4; ma.nd += ndc;
                             ma.yy16 += y4 * y4; ma.ye16 += y4 * e4; ma.ee16 += e4 * e4;
                             ma.e2nd16 += pdetail::ooa_e2nd16_weight(e4, ndc, is_pe);

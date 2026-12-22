@@ -3079,6 +3079,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
     // Unified per-tile workspace & single-copy read-classification helpers shared across MMAP and STREAM.
     struct TileState {
         uint8_t alive[pdetail::CLS_TILE] = {0};
+        uint8_t mate_ok[pdetail::CLS_TILE] = {0};
         size_t rlen1[pdetail::CLS_TILE]{};
         size_t rlen2[pdetail::CLS_TILE]{};
         uint32_t hh[pdetail::CLS_TILE] = {0};
@@ -3183,6 +3184,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
             st.frag_qfp[k] = sq_fp;
 
             st.alive[k] = 1;
+            st.mate_ok[k] = static_cast<uint8_t>((!lc1 ? 1U : 0U) | ((is_pe && !lc2) ? 2U : 0U));
             if (!lc1 && seq1.size() >= static_cast<size_t>(K_MER)) {
                 st.max_q[k * 2] = static_cast<uint32_t>(seq1.size() - static_cast<size_t>(K_MER));
             }
@@ -3283,8 +3285,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
         };
         for (size_t k = 0; k < tk; ++k) {
             if (!st.alive[k]) continue;
-            push_mate(static_cast<uint8_t>(k * 2), ts.s1[k], ts.h1[k], a1.seq_sv(i0 + k), ts.c1_tmp, ts.ch1_tmp);
-            if (is_pe) {
+            if (st.mate_ok[k] & 1U) {
+                push_mate(static_cast<uint8_t>(k * 2), ts.s1[k], ts.h1[k], a1.seq_sv(i0 + k), ts.c1_tmp, ts.ch1_tmp);
+            }
+            if (is_pe && (st.mate_ok[k] & 2U)) {
                 push_mate(static_cast<uint8_t>(k * 2 + 1), ts.s2[k], ts.h2[k], pa2->seq_sv(i0 + k), ts.c2_tmp, ts.ch2_tmp);
             }
         }
@@ -3565,8 +3569,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
                                 for (size_t u = 0; u < n2; ++u) push_key(s2v[u].hash);
                             }
                             if (use_qdecoy) {
-                                push_qdecoy_keys(s1v, ts.h1[k], a1.seq_sv(i), ts.c1_tmp, ts.ch1_tmp);
-                                if (is_pe) push_qdecoy_keys(s2v, ts.h2[k], pa2->seq_sv(i), ts.c2_tmp, ts.ch2_tmp);
+                                if (st.mate_ok[k] & 1U) push_qdecoy_keys(s1v, ts.h1[k], a1.seq_sv(i), ts.c1_tmp, ts.ch1_tmp);
+                                if (is_pe && (st.mate_ok[k] & 2U)) push_qdecoy_keys(s2v, ts.h2[k], pa2->seq_sv(i), ts.c2_tmp, ts.ch2_tmp);
                             }
                         }
                     }
@@ -3999,6 +4003,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                             const bool lc1 = analyze_and_extract_syncmers(seq1.data(), seq1.size(), ts.s1[k]);
                             const bool lc2 = is_pe ? analyze_and_extract_syncmers(seq2.data(), seq2.size(), ts.s2[k]) : true;
                             if (!is_pe) ts.s2[k].clear();
+                            st.mate_ok[k] = static_cast<uint8_t>((!lc1 ? 1U : 0U) | ((is_pe && !lc2) ? 2U : 0U));
                             uint64_t sq_fp = 0ULL;
                             uint32_t nq = 0U;
                             if (!lc1) pdetail::accumulate_syncmer_qsurv(a1.qual_sv(i), ts.s1[k], neg_log1mp_fp, sq_fp, nq);

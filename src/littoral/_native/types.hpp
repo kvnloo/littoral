@@ -487,7 +487,7 @@ inline bool extract_open_syncmers_impl(const char* seq, size_t len, Fn&& cb) {
 }
 
 template <typename Fn>
-inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) noexcept {
+inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) {
     (void)extract_open_syncmers_impl<false, false, false>(seq, len, std::forward<Fn>(cb));
 }
 
@@ -505,7 +505,7 @@ inline bool analyze_and_extract_syncmers(const char* seq, size_t len, std::vecto
     return lc;
 }
 
-inline void extract_open_syncmers_complemented(const char* seq, size_t len, std::vector<Syncmer>& out) noexcept {
+inline void extract_open_syncmers_complemented(const char* seq, size_t len, std::vector<Syncmer>& out) {
     out.clear();
     if (len < static_cast<size_t>(K_MER)) return;
     const size_t est = len / 7U + 8U;
@@ -521,7 +521,7 @@ inline void extract_open_syncmers_complemented(const char* seq, size_t len, std:
 inline void mirror_host_mask_to_comp(const std::vector<Syncmer>& s,
                                      const std::vector<uint8_t>& h_mask,
                                      const std::vector<Syncmer>& c,
-                                     std::vector<uint8_t>& out_ch) noexcept {
+                                     std::vector<uint8_t>& out_ch) {
     out_ch.assign(c.size(), 0U);
     if (h_mask.empty() || s.empty() || c.empty()) return;
     size_t si = 0;
@@ -536,7 +536,7 @@ inline void mirror_host_mask_to_comp(const std::vector<Syncmer>& s,
 }
 
 template <typename Fn>
-inline void extract_open_syncmers_reversed(const char* seq, size_t len, Fn&& cb) noexcept {
+inline void extract_open_syncmers_reversed(const char* seq, size_t len, Fn&& cb) {
     (void)extract_open_syncmers_impl<true, false, false>(seq, len, std::forward<Fn>(cb));
 }
 

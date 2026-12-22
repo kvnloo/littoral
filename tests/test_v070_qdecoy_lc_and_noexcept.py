@@ -109,7 +109,7 @@ def test_qdecoy_low_complexity_pe_mate_symmetry_and_species_call(tmp_path: Path)
         subprocess.run(
             [bin_p, "profile", "--index", str(idx_qd), "--r1", str(fifo1), "--r2", str(fifo2),
              "--out-dir", str(od_fifo), "--index-mode", "stream", "--threads", "2"],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, timeout=60,
         )
         t1.join(timeout=15); t2.join(timeout=15)
         _assert_tables_eq(od_fifo, outs["qd_mmap"], "qd_fifo")
@@ -144,8 +144,16 @@ def test_syncmer_helpers_propagate_bad_alloc_without_terminate(tmp_path: Path):
 #include <cstdlib>
 #include <new>
 std::atomic<bool> g_fail_alloc{false};
+volatile const void* g_obs_ptr = nullptr;
+volatile std::size_t g_obs_size = 0;
+volatile unsigned char g_obs_byte = 0;
+void observe_alloc(const void* p, std::size_t n) noexcept {
+    g_obs_ptr = p;
+    g_obs_size = n;
+    if (p && n > 0) g_obs_byte = *static_cast<const unsigned char*>(p);
+}
 void* operator new(std::size_t n) {
-    if (g_fail_alloc.load(std::memory_order_relaxed)) throw std::bad_alloc();
+    if (g_fail_alloc.load(std::memory_order_seq_cst)) throw std::bad_alloc();
     if (n == 0) n = 1;
     void* p = std::malloc(n);
     if (!p) throw std::bad_alloc();
@@ -162,11 +170,13 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
     cpp.write_text(
         r"""
 #include <atomic>
+#include <cstdio>
 #include <new>
 #include <string>
 #include <vector>
 #include "types.hpp"
 extern std::atomic<bool> g_fail_alloc;
+extern void observe_alloc(const void* p, std::size_t n) noexcept;
 int main() {
     std::string seq = "ACGTACGTTAGCTAGCTAGGCCTTAAGGCCGGTTAAACCGGTTTAAACCCGGGTTTACGTACGTTGCATGCATGCAATCGGCTAGCTGATCGATCGTAGCTAGCTAGCATGCATGCATGCTAGCTAGC";
     auto throw_cb = [](uint32_t, bool, uint64_t) { throw std::bad_alloc(); };
@@ -176,19 +186,30 @@ int main() {
     static_assert(!noexcept(litd::extract_open_syncmers_reversed(seq.data(), seq.size(), throw_cb)));
     static_assert(!noexcept(litd::extract_open_syncmers_complemented(seq.data(), seq.size(), cv)));
     static_assert(!noexcept(litd::mirror_host_mask_to_comp(sv, hv, cv, chv)));
-    int caught = 0;
-    try { litd::extract_open_syncmers(seq.data(), seq.size(), throw_cb); } catch (const std::bad_alloc&) { ++caught; }
-    try { litd::extract_open_syncmers_reversed(seq.data(), seq.size(), throw_cb); } catch (const std::bad_alloc&) { ++caught; }
-    g_fail_alloc.store(true, std::memory_order_relaxed);
-    try { litd::extract_open_syncmers_complemented(seq.data(), seq.size(), cv); } catch (const std::bad_alloc&) { ++caught; }
-    g_fail_alloc.store(false, std::memory_order_relaxed);
+    unsigned mask = 0;
+    try { litd::extract_open_syncmers(seq.data(), seq.size(), throw_cb); } catch (const std::bad_alloc&) { mask |= 1U; }
+    try { litd::extract_open_syncmers_reversed(seq.data(), seq.size(), throw_cb); } catch (const std::bad_alloc&) { mask |= 2U; }
+    g_fail_alloc.store(true, std::memory_order_seq_cst);
+    try {
+        litd::extract_open_syncmers_complemented(seq.data(), seq.size(), cv);
+        observe_alloc(cv.data(), cv.size());
+    } catch (const std::bad_alloc&) { mask |= 4U; }
+    g_fail_alloc.store(false, std::memory_order_seq_cst);
     litd::extract_open_syncmers_complemented(seq.data(), seq.size(), cv);
-    if (cv.empty()) return 2;
+    observe_alloc(cv.data(), cv.size());
+    if (cv.empty()) { std::fprintf(stderr, "cv empty\n"); return 2; }
     chv.clear(); chv.shrink_to_fit();
-    g_fail_alloc.store(true, std::memory_order_relaxed);
-    try { litd::mirror_host_mask_to_comp(sv, hv, cv, chv); } catch (const std::bad_alloc&) { ++caught; }
-    g_fail_alloc.store(false, std::memory_order_relaxed);
-    return caught == 4 ? 0 : 1;
+    g_fail_alloc.store(true, std::memory_order_seq_cst);
+    try {
+        litd::mirror_host_mask_to_comp(sv, hv, cv, chv);
+        observe_alloc(chv.data(), chv.size());
+    } catch (const std::bad_alloc&) { mask |= 8U; }
+    g_fail_alloc.store(false, std::memory_order_seq_cst);
+    if (mask != 15U) {
+        std::fprintf(stderr, "missed bad_alloc checks: mask=0x%x (expected 0xf)\n", mask);
+        return 1;
+    }
+    return 0;
 }
 """,
         encoding="utf-8",

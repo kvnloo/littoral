@@ -9,6 +9,7 @@
 #include <iostream>
 #include <new>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef _OPENMP
@@ -199,6 +200,13 @@ void oom_terminate_handler() noexcept {
             std::fputs("error: out of memory (allocation failed)\n", stderr);
             std::fflush(stderr);
             std::_Exit(lit::EXIT_INPUT_ERR);
+        } catch (const std::system_error& e) {
+            std::fprintf(stderr, "error: system resource failure (%s)\n", e.what());
+            std::fflush(stderr);
+            std::_Exit(lit::EXIT_INPUT_ERR);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "error: unhandled exception (%s)\n", e.what());
+            std::fflush(stderr);
         } catch (...) {
         }
     }
@@ -221,6 +229,9 @@ int main(int argc, char** argv) {
         return lit::EXIT_INPUT_ERR;
     } catch (const std::bad_alloc&) {
         std::fputs("error: out of memory (allocation failed)\n", stderr);
+        return lit::EXIT_INPUT_ERR;
+    } catch (const std::system_error& e) {
+        std::fprintf(stderr, "error: system resource failure (%s)\n", e.what());
         return lit::EXIT_INPUT_ERR;
     }
 }

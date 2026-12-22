@@ -1,6 +1,6 @@
 #pragma once
 // LITTORAL: single-pass read-once streaming archive verification & sorted-key projection
-// on unmodified FORMAT_VERSION = 2 indexes. Zero mmap; every body byte is read and hashed
+// on FORMAT_VERSION 2 & 3 indexes. Zero mmap; every body byte is read and hashed
 // exactly once, with straddling integrity chunks retained once in RAM and POSIX_FADV_DONTNEED
 // issued on the source descriptor.
 // Apache-2.0.
@@ -73,38 +73,6 @@ struct FileStamp {
         return true;
     }
 };
-
-inline bool pread_exact(int fd, void* dst, size_t nbytes, uint64_t off, std::string& err) noexcept {
-    uint8_t* p = static_cast<uint8_t*>(dst);
-    size_t got = 0;
-    while (got < nbytes) {
-        ssize_t r = ::pread(fd, p + got, nbytes - got, static_cast<off_t>(off + got));
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) {
-            err = (r < 0) ? (std::string("pread failed: ") + std::strerror(errno))
-                          : std::string("unexpected EOF while reading index");
-            return false;
-        }
-        got += static_cast<size_t>(r);
-    }
-    return true;
-}
-
-inline bool pwrite_exact(int fd, const void* src, size_t nbytes, uint64_t off, std::string& err) noexcept {
-    const uint8_t* p = static_cast<const uint8_t*>(src);
-    size_t done = 0;
-    while (done < nbytes) {
-        ssize_t w = ::pwrite(fd, p + done, nbytes - done, static_cast<off_t>(off + done));
-        if (w < 0 && errno == EINTR) continue;
-        if (w <= 0) {
-            err = (w < 0) ? (std::string("pwrite failed: ") + std::strerror(errno))
-                          : std::string("short write on spill file");
-            return false;
-        }
-        done += static_cast<size_t>(w);
-    }
-    return true;
-}
 
 inline uint64_t system_page_size() noexcept {
     static const uint64_t ps = []() noexcept -> uint64_t {
@@ -209,255 +177,17 @@ struct StreamArchive {
             err = "cannot open index: " + path;
             return false;
         }
-        if (!FileStamp::read(fd, stamp, err)) {
+        ParsedIndexHeader parsed{};
+        if (!FileStamp::read(fd, stamp, err) ||
+            !parse_and_validate_index_header(fd, stamp.size, path, true, parsed, err)) {
             close();
             return false;
         }
-        const uint64_t prefix_bytes = sizeof(IDX_MAGIC) + sizeof(uint64_t);
-        const uint64_t min_tail_bytes = sizeof(IndexHeaderDiskV2) + sizeof(IDX_END_MAGIC);
-        if (stamp.size < prefix_bytes + min_tail_bytes) {
-            err = "index file is too small / corrupt: " + path;
-            close();
-            return false;
-        }
-        char first_magic[sizeof(IDX_MAGIC)];
-        char last_magic[sizeof(IDX_END_MAGIC)];
-        uint64_t meta_len = 0;
-        if (!pread_exact(fd, first_magic, sizeof(first_magic), 0ULL, err) ||
-            !pread_exact(fd, &meta_len, sizeof(meta_len), sizeof(IDX_MAGIC), err) ||
-            !pread_exact(fd, last_magic, sizeof(last_magic), stamp.size - sizeof(last_magic), err)) {
-            close();
-            return false;
-        }
-        if (std::memcmp(first_magic, IDX_MAGIC, sizeof(IDX_MAGIC)) != 0) {
-            err = "invalid index magic: " + path;
-            close();
-            return false;
-        }
-        if (std::memcmp(last_magic, IDX_END_MAGIC, sizeof(IDX_END_MAGIC)) != 0) {
-            err = "truncated index (missing trailing magic): " + path;
-            close();
-            return false;
-        }
-        if (meta_len > stamp.size - prefix_bytes - min_tail_bytes) {
-            err = "corrupt index metadata length";
-            close();
-            return false;
-        }
-        const uint64_t hdr_off = align_up(prefix_bytes + meta_len, 8ULL);
-        if (hdr_off > stamp.size - min_tail_bytes) {
-            err = "corrupt index aligned header offset";
-            close();
-            return false;
-        }
-        uint32_t fmt_ver = 0U;
-        if (!pread_exact(fd, &fmt_ver, sizeof(fmt_ver), hdr_off, err)) {
-            close();
-            return false;
-        }
-        if (fmt_ver == FORMAT_VERSION_V2) {
-            IndexHeaderDiskV2 h2{};
-            if (!pread_exact(fd, &h2, sizeof(IndexHeaderDiskV2), hdr_off, err)) {
-                close();
-                return false;
-            }
-            IndexHeaderDiskV2 chk = h2;
-            chk.header_checksum = 0;
-            if (fnv1a_64(&chk, sizeof(chk)) != h2.header_checksum) {
-                err = "index header checksum mismatch";
-                close();
-                return false;
-            }
-            if (h2.k_mer != K_MER || h2.s_mer != S_MER || h2.t_off != T_OFF) {
-                err = "incompatible index format/parameters";
-                close();
-                return false;
-            }
-            if (h2.total_file_bytes != stamp.size) {
-                err = "index file size mismatch";
-                close();
-                return false;
-            }
-            if (h2.n_keys > static_cast<uint64_t>(UINT32_MAX) - 1ULL ||
-                h2.n_amr_keys > static_cast<uint64_t>(UINT32_MAX) - 1ULL ||
-                h2.n_overflow > ((1ULL << 40) - 1ULL) ||
-                h2.n_amr_overflow > ((1ULL << 40) - 1ULL) ||
-                h2.total_sketch_hashes > static_cast<uint64_t>(UINT32_MAX) ||
-                h2.n_genomes > 0xFFFFFU || h2.n_amr > 0xFFFFFU) {
-                err = "v2 index header counts exceed format addressing limits";
-                close();
-                return false;
-            }
-            {
-                const size_t read_mlen = static_cast<size_t>(std::min<uint64_t>(meta_len, 1ULL << 20));
-                std::string mbuf(read_mlen, '\0');
-                if (read_mlen > 0 && !pread_exact(fd, mbuf.data(), read_mlen, prefix_bytes, err)) {
-                    close();
-                    return false;
-                }
-                canonical_contigs = (mbuf.find("\"canonical_contigs\":true") != std::string::npos);
-            }
-            hdr = header_v2_to_v3(h2, hdr_off, meta_len, canonical_contigs);
-            begin = hdr_off + sizeof(IndexHeaderDiskV2);
-        } else if (fmt_ver == FORMAT_VERSION) {
-            const uint64_t tail_bytes_v3 = sizeof(IndexHeaderDiskV3) + sizeof(IDX_END_MAGIC);
-            if (meta_len > (1ULL << 20) || hdr_off > stamp.size - tail_bytes_v3) {
-                err = "corrupt v3 index metadata length or header offset";
-                close();
-                return false;
-            }
-            const size_t pre_total = static_cast<size_t>(hdr_off + sizeof(IndexHeaderDiskV3));
-            std::vector<uint8_t> pre_buf(pre_total);
-            if (!pread_exact(fd, pre_buf.data(), pre_total, 0ULL, err)) {
-                close();
-                return false;
-            }
-            std::memcpy(&hdr, pre_buf.data() + hdr_off, sizeof(IndexHeaderDiskV3));
-            if (hdr.hdr_off != hdr_off || hdr.meta_len != meta_len) {
-                err = "v3 index header offset/meta_len mismatch";
-                close();
-                return false;
-            }
-            for (uint64_t p = prefix_bytes + meta_len; p < hdr_off; ++p) {
-                if (pre_buf[static_cast<size_t>(p)] != 0U) {
-                    err = "corrupt non-zero padding before v3 index header";
-                    close();
-                    return false;
-                }
-            }
-            std::memset(pre_buf.data() + hdr_off + offsetof(IndexHeaderDiskV3, header_checksum), 0, sizeof(uint64_t));
-            if (fnv1a_64(pre_buf.data(), pre_buf.size()) != hdr.header_checksum) {
-                err = "index header checksum mismatch";
-                close();
-                return false;
-            }
-            if (hdr.k_mer != K_MER || hdr.s_mer != S_MER || hdr.t_off != T_OFF ||
-                hdr.reserved0 != 0U || (hdr.flags & ~HDR_FLAGS_KNOWN_V3) != 0U) {
-                err = "incompatible v3 index format/parameters or flags";
-                close();
-                return false;
-            }
-            if (hdr.prefix_bits < static_cast<uint32_t>(PREFIX_BITS_MIN) ||
-                hdr.prefix_bits > static_cast<uint32_t>(PREFIX_BITS_MAX) ||
-                hdr.amr_prefix_bits < static_cast<uint32_t>(AMR_PREFIX_BITS_MIN) ||
-                hdr.amr_prefix_bits > static_cast<uint32_t>(AMR_PREFIX_BITS_MAX)) {
-                err = "corrupt v3 index prefix_bits out of range";
-                close();
-                return false;
-            }
-            if (hdr.total_file_bytes != stamp.size) {
-                err = "index file size mismatch";
-                close();
-                return false;
-            }
-            if (hdr.n_keys > LITTORAL_MAX_MAIN_KEYS || hdr.n_amr_keys > LITTORAL_MAX_AMR_KEYS ||
-                hdr.n_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES || hdr.n_amr_overflow > LITTORAL_MAX_OVERFLOW_ENTRIES ||
-                hdr.total_sketch_hashes > LITTORAL_MAX_SKETCH_HASHES ||
-                hdr.n_genomes > LITTORAL_MAX_ENTITIES || hdr.n_amr > LITTORAL_MAX_ENTITIES) {
-                err = "v3 index header counts exceed format addressing limits";
-                close();
-                return false;
-            }
-            canonical_contigs = ((hdr.flags & HDR_FLAG_CANONICAL_CONTIGS) != 0U);
-            begin = hdr_off + sizeof(IndexHeaderDiskV3);
-        } else {
-            err = "incompatible index format version";
-            close();
-            return false;
-        }
-
-        end = stamp.size - sizeof(IDX_END_MAGIC);
-        if (begin > end) {
-            err = "corrupt index body bounds";
-            close();
-            return false;
-        }
-
-        auto check_sec = [&](uint64_t off, uint64_t cnt, uint64_t width, uint64_t align, uint64_t& sec_end) -> bool {
-            if (off < begin || off > end || (off % align) != 0ULL) return false;
-            if (width > 0ULL && cnt > (end - off) / width) return false;
-            sec_end = off + cnt * width;
-            return true;
-        };
-
-        if (hdr.has_host && (hdr.host_n_blocks == 0ULL || !std::has_single_bit(hdr.host_n_blocks))) {
-            err = "corrupt host bloom block count";
-            close();
-            return false;
-        }
-
-        const bool is_v2 = (hdr.format_version == FORMAT_VERSION_V2);
-        const uint64_t genome_disk_sz = is_v2 ? sizeof(GenomeDiskV2) : sizeof(GenomeDiskV3);
-        const uint64_t prefix_elem_sz = is_v2 ? sizeof(uint32_t) : sizeof(uint64_t);
-        const uint64_t prefix_align = is_v2 ? 4ULL : 8ULL;
-        const uint64_t main_prefix_cnt = (1ULL << hdr.prefix_bits) + 1ULL;
-        const uint64_t amr_prefix_cnt = (1ULL << hdr.amr_prefix_bits) + 1ULL;
-
-        uint64_t e_gen = 0, e_sp = 0, e_tx = 0, e_amr = 0, e_str = 0, e_sk = 0, e_hb = 0;
-        uint64_t e_pre = 0, e_ks = 0, e_vl = 0, e_ov = 0;
-        if (!check_sec(hdr.off_genomes, hdr.n_genomes, genome_disk_sz, 8, e_gen) ||
-            !check_sec(hdr.off_species, hdr.n_species, sizeof(SpeciesDisk), 8, e_sp) ||
-            !check_sec(hdr.off_taxa, hdr.n_taxa, sizeof(TaxonDisk), 8, e_tx) ||
-            !check_sec(hdr.off_amr, hdr.n_amr, sizeof(AmrDisk), 8, e_amr) ||
-            !check_sec(hdr.off_str_pool, hdr.str_pool_bytes, 1, 1, e_str) ||
-            !check_sec(hdr.off_sketch_hashes, hdr.total_sketch_hashes, sizeof(uint32_t), 4, e_sk) ||
-            !check_sec(hdr.off_host_bloom, hdr.host_n_blocks, 64ULL, 64, e_hb) ||
-            !check_sec(hdr.off_prefix, main_prefix_cnt, prefix_elem_sz, prefix_align, e_pre) ||
-            !check_sec(hdr.off_key_suf, hdr.n_keys, sizeof(uint32_t), 4, e_ks) ||
-            !check_sec(hdr.off_val, hdr.n_keys, sizeof(uint64_t), 8, e_vl) ||
-            !check_sec(hdr.off_overflow, hdr.n_overflow, sizeof(uint64_t), 8, e_ov)) {
-            err = "corrupt index section offsets";
-            close();
-            return false;
-        }
-
-        const uint64_t front_max = std::max<uint64_t>({e_gen, e_sp, e_tx, e_amr, e_str, e_sk, e_hb});
-        if (front_max > hdr.off_prefix || e_pre > hdr.off_key_suf ||
-            e_ks > hdr.off_val || e_vl > hdr.off_overflow) {
-            err = "overlapping index dictionary columns";
-            close();
-            return false;
-        }
-
-        uint64_t e_rm = e_ov;
-        if (header_query_side_decoys(hdr) && rev_mask_words(hdr) > 0ULL) {
-            const uint64_t off_rm = rev_mask_offset(hdr);
-            if (off_rm < e_ov || !check_sec(off_rm, rev_mask_words(hdr), sizeof(uint64_t), 8, e_rm)) {
-                err = "corrupt rev_mask section offsets";
-                close();
-                return false;
-            }
-        }
-
-        if (hdr.has_amr) {
-            uint64_t e_ap = 0, e_aks = 0, e_avl = 0, e_aov = 0;
-            if (!check_sec(hdr.off_amr_prefix, amr_prefix_cnt, prefix_elem_sz, prefix_align, e_ap) ||
-                !check_sec(hdr.off_amr_key_suf, hdr.n_amr_keys, sizeof(uint32_t), 4, e_aks) ||
-                !check_sec(hdr.off_amr_val, hdr.n_amr_keys, sizeof(uint64_t), 8, e_avl) ||
-                !check_sec(hdr.off_amr_overflow, hdr.n_amr_overflow, sizeof(uint64_t), 8, e_aov)) {
-                err = "corrupt AMR section offsets";
-                close();
-                return false;
-            }
-            const uint64_t amr_min = std::min<uint64_t>({hdr.off_amr_prefix, hdr.off_amr_key_suf, hdr.off_amr_val,
-                                                         hdr.n_amr_overflow > 0 ? hdr.off_amr_overflow : hdr.off_amr_val});
-            if (e_rm > amr_min) {
-                err = "overlapping overflow/rev_mask and AMR sections";
-                close();
-                return false;
-            }
-            tail_start = amr_min;
-        } else {
-            tail_start = end;
-        }
-        if ((hdr.flags & HDR_FLAG_HAS_CHUNK_INDEX) != 0U) {
-            uint64_t e_ci = 0;
-            if (!check_sec(hdr.off_chunk_index, hdr.n_chunk_entries, sizeof(ChunkIndexEntryV3), 8, e_ci)) {
-                err = "corrupt chunk index section offsets";
-                close();
-                return false;
-            }
-        }
+        hdr = parsed.hdr;
+        canonical_contigs = parsed.canonical_contigs;
+        begin = parsed.body_start;
+        end = parsed.body_end;
+        tail_start = parsed.tail_start;
         return true;
     }
 };
@@ -543,7 +273,7 @@ struct ReadOnceAccounting {
                 const uint64_t rel = static_cast<uint64_t>(ci) * CHUNK;
                 const size_t len = static_cast<size_t>(std::min<uint64_t>(CHUNK, n - rel));
                 std::string lerr;
-                if (!pread_exact(file->fd, dst + rel, len, off + rel, lerr)) {
+                if (!lit::pread_exact(file->fd, dst + rel, len, off + rel, &lerr)) {
                     io_err = 1;
                     continue;
                 }
@@ -558,7 +288,7 @@ struct ReadOnceAccounting {
             bytes += n;
             reads += static_cast<uint64_t>(n_c);
         } else {
-            if (!pread_exact(file->fd, dst, static_cast<size_t>(n), off, err)) return false;
+            if (!lit::pread_exact(file->fd, dst, static_cast<size_t>(n), off, &err)) return false;
             bytes += n;
             ++reads;
             for (uint64_t i = 0; i < n; i += CHUNK) {
@@ -628,7 +358,7 @@ struct ReadOnceAccounting {
                     const uint64_t rel = static_cast<uint64_t>(ci) * CHUNK;
                     const size_t len = static_cast<size_t>(std::min<uint64_t>(CHUNK, n - rel));
                     std::string lerr;
-                    if (!pread_exact(file->fd, tbuf.data(), len, s_lo + rel, lerr)) {
+                    if (!lit::pread_exact(file->fd, tbuf.data(), len, s_lo + rel, &lerr)) {
                         io_err = 1;
                         continue;
                     }
@@ -1048,7 +778,7 @@ struct ExternalKeySorter {
         std::sort(buf.begin(), buf.end());
         const size_t k = static_cast<size_t>(std::unique(buf.begin(), buf.end()) - buf.begin());
         const uint64_t nb = static_cast<uint64_t>(k) * sizeof(uint64_t);
-        if (!pwrite_exact(fd, buf.data(), static_cast<size_t>(nb), spill_bytes, err)) return false;
+        if (!lit::pwrite_exact(fd, buf.data(), static_cast<size_t>(nb), spill_bytes, &err)) return false;
         (void)write_evictor.evict(fd, spill_bytes, nb);
         runs.push_back({spill_bytes, spill_bytes + nb, spill_bytes, 0ULL, 0ULL});
         spill_bytes += nb;
@@ -1088,7 +818,7 @@ struct ExternalKeySorter {
                 r.count = std::min<uint64_t>(per_page, (r.stop - r.next) / sizeof(uint64_t));
                 r.pos = 0;
                 const uint64_t nb = r.count * sizeof(uint64_t);
-                if (!pread_exact(fd, block, static_cast<size_t>(nb), r.next, err)) return false;
+                if (!lit::pread_exact(fd, block, static_cast<size_t>(nb), r.next, &err)) return false;
                 (void)read_evictor.evict(fd, r.next, nb);
                 r.next += nb;
             }

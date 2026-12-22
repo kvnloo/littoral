@@ -18,7 +18,7 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.6.0";
+static constexpr const char* VERSION_STR = "0.7.0";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };
@@ -50,13 +50,12 @@ static constexpr double FRAC_DENSE = 1.0;
 static constexpr uint64_t CONTIG_GAP_BP = 32768ULL;
 static constexpr int POS_SHIFT = 3; // 8 bp positional quantization
 
-// Flat radix table prefix bits: 2^22 = 4,194,304 buckets (16 MB), + 32-bit suffix = 54-bit key.
+// Default v2 radix prefix width (v3 chooses adaptive prefix_bits in [PREFIX_BITS_ADAPT_MIN, PREFIX_BITS_ADAPT_MAX]).
 static constexpr int PREFIX_BITS = 22;
 static constexpr uint32_t PREFIX_SIZE = 1U << PREFIX_BITS;
 static constexpr int KEY54_SHIFT = 64 - (PREFIX_BITS + 32); // 10
 static constexpr int N_BUILD_SHARDS = 64;                   // top 6 bits of hash
 
-// AMR flat radix table prefix bits: 2^18 = 262,144 buckets (1 MB).
 static constexpr int PREFIX_BITS_MIN = 16;
 static constexpr int PREFIX_BITS_MAX = 26;
 static constexpr int PREFIX_BITS_ADAPT_MIN = 20;
@@ -120,7 +119,6 @@ static constexpr double SPECIES_ANI_CUTOFF = 0.95;
 static constexpr double GENUS_ANI_CUTOFF = 0.86;
 static constexpr double FAMILY_ANI_CUTOFF = 0.78;
 static constexpr double ALPHA_RANK = 0.05;
-static constexpr double ANI_Z_95 = 1.6448536269514722;
 static constexpr double LCA_GENUS_MAJORITY = 0.75;
 
 static constexpr double AMR_MIN_COV_FRAC = 0.70;
@@ -398,11 +396,6 @@ struct Syncmer {
     uint8_t is_rev; // 0 if fwd < rev, 1 if rev < fwd
 };
 
-struct DqEntry {
-    uint64_t val;
-    uint32_t pos;
-};
-
 inline constexpr uint8_t SYN_BASE_LUT[256] = {
     4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
     4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
@@ -414,37 +407,52 @@ inline constexpr uint8_t SYN_BASE_LUT[256] = {
     4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
 };
 
-template <typename Fn>
-inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) noexcept {
+// Unified single-pass branchless open-syncmer shift-register extractor.
+// Returns true iff CollectLC is true and the sequence fails low-complexity checks.
+template <bool Reversed, bool Complemented, bool CollectLC, typename Fn>
+inline bool extract_open_syncmers_impl(const char* seq, size_t len, Fn&& cb) {
     static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
     static_assert(K_SHIFT - S_SHIFT == 2 * (K_MER - S_MER), "srev sits in top 2*S_MER bits of krev");
     constexpr int SREV_RSHIFT = 2 * (K_MER - S_MER);
-    if (len < static_cast<size_t>(K_MER)) return;
+    if constexpr (CollectLC) {
+        if (len < 16) return true;
+    } else {
+        if (len < static_cast<size_t>(K_MER)) return false;
+    }
     const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
+    size_t valid = 0, run = 0, n3 = 0;
+    uint32_t cnt1[4] = {0, 0, 0, 0};
+    uint32_t cnt3[64] = {0};
     uint64_t kfwd = 0, krev = 0;
-    size_t run = 0;
     uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
 
     for (size_t i = 0; i < len; ++i) {
-        uint8_t b = SYN_BASE_LUT[p[i]];
+        uint8_t b = SYN_BASE_LUT[Reversed ? p[len - 1 - i] : p[i]];
         if (b >= 4) [[unlikely]] {
             kfwd = krev = 0;
             run = 0;
             continue;
         }
-        uint64_t bu = b;
-        uint64_t bc = b ^ 3ULL;
+        if constexpr (CollectLC) {
+            ++valid;
+            ++cnt1[b];
+        }
+        const uint64_t bu = Complemented ? static_cast<uint64_t>(b ^ 3U) : static_cast<uint64_t>(b);
+        const uint64_t bc = Complemented ? static_cast<uint64_t>(b) : static_cast<uint64_t>(b ^ 3U);
         kfwd = (kfwd << 2) | bu;
         krev = (krev >> 2) | (bc << K_SHIFT);
         ++run;
-
+        if constexpr (CollectLC) {
+            if (run < 3U) [[unlikely]] continue;
+            ++cnt3[kfwd & 63U];
+            ++n3;
+        }
         if (run >= static_cast<size_t>(S_MER)) [[likely]] {
             uint64_t sfwd = kfwd & S_MASK;
             uint64_t srev = krev >> SREV_RSHIFT;
             uint64_t scan = (sfwd < srev) ? sfwd : srev;
             uint64_t sh = lit::splitmix64(scan);
             w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
-
             if (run >= static_cast<size_t>(K_MER)) [[likely]] {
                 uint64_t m01 = (w0 < w1) ? w0 : w1;
                 uint64_t m23 = (w2 < w3) ? w2 : w3;
@@ -463,134 +471,49 @@ inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) noexcept
             }
         }
     }
+    if constexpr (CollectLC) {
+        if (valid * 2 < len || n3 < 10) return true;
+        uint32_t max1 = std::max({cnt1[0], cnt1[1], cnt1[2], cnt1[3]});
+        if (static_cast<double>(max1) / static_cast<double>(valid) > 0.85) return true;
+        uint64_t pairs = 0;
+        for (int i = 0; i < 64; ++i) {
+            uint64_t c = cnt3[i];
+            pairs += c * (c > 0 ? c - 1ULL : 0ULL);
+        }
+        double simpson_u = static_cast<double>(pairs) / (static_cast<double>(n3) * static_cast<double>(n3 - 1));
+        if (simpson_u > 0.14) return true;
+    }
+    return false;
 }
 
-// Fused single-pass low-complexity check (exact match to lit::is_low_complexity_seq)
-// plus canonical open-syncmer extraction. Returns true iff the sequence is low-complexity
-// (in which case out is cleared).
+template <typename Fn>
+inline void extract_open_syncmers(const char* seq, size_t len, Fn&& cb) noexcept {
+    (void)extract_open_syncmers_impl<false, false, false>(seq, len, std::forward<Fn>(cb));
+}
+
 inline bool analyze_and_extract_syncmers(const char* seq, size_t len, std::vector<Syncmer>& out) {
-    static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
-    constexpr int SREV_RSHIFT = 2 * (K_MER - S_MER);
     out.clear();
-    if (len < 16) return true;
-    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
-    size_t valid = 0, run = 0, n3 = 0;
-    uint32_t cnt1[4] = {0, 0, 0, 0};
-    uint32_t cnt3[64] = {0};
-    uint64_t kfwd = 0, krev = 0;
-    uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
     if (len >= static_cast<size_t>(K_MER)) {
         size_t est = len / 7U + 8U;
         if (out.capacity() < est) out.reserve(est);
     }
-
-    for (size_t i = 0; i < len; ++i) {
-        uint8_t b = SYN_BASE_LUT[p[i]];
-        if (b >= 4) [[unlikely]] {
-            kfwd = krev = 0;
-            run = 0;
-            continue;
-        }
-        ++valid;
-        ++cnt1[b];
-        uint64_t bu = b;
-        uint64_t bc = b ^ 3ULL;
-        kfwd = (kfwd << 2) | bu;
-        krev = (krev >> 2) | (bc << K_SHIFT);
-        ++run;
-        if (run >= 3U) [[likely]] {
-            ++cnt3[kfwd & 63U];
-            ++n3;
-            if (run >= static_cast<size_t>(S_MER)) [[likely]] {
-                uint64_t sfwd = kfwd & S_MASK;
-                uint64_t srev = krev >> SREV_RSHIFT;
-                uint64_t scan = (sfwd < srev) ? sfwd : srev;
-                uint64_t sh = lit::splitmix64(scan);
-                w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
-                if (run >= static_cast<size_t>(K_MER)) [[likely]] {
-                    uint64_t m01 = (w0 < w1) ? w0 : w1;
-                    uint64_t m23 = (w2 < w3) ? w2 : w3;
-                    uint64_t m56 = (w5 < w6) ? w5 : w6;
-                    uint64_t m78 = (w7 < w8) ? w7 : w8;
-                    uint64_t mL = (m01 < m23) ? m01 : m23;
-                    uint64_t mR = (m56 < m78) ? m56 : m78;
-                    uint64_t mOther = (mL < mR) ? mL : mR;
-                    if (w4 < mOther) [[unlikely]] {
-                        uint32_t kpos = static_cast<uint32_t>(i - static_cast<size_t>(K_MER - 1));
-                        uint64_t kf = kfwd & K_MASK;
-                        bool is_rev = (krev < kf);
-                        uint64_t kcan = is_rev ? krev : kf;
-                        out.push_back({lit::splitmix64(kcan), kpos, static_cast<uint8_t>(is_rev ? 1 : 0)});
-                    }
-                }
-            }
-        }
-    }
-    if (valid * 2 < len || n3 < 10) { out.clear(); return true; }
-    uint32_t max1 = std::max({cnt1[0], cnt1[1], cnt1[2], cnt1[3]});
-    if (static_cast<double>(max1) / static_cast<double>(valid) > 0.85) { out.clear(); return true; }
-    uint64_t pairs = 0;
-    for (int i = 0; i < 64; ++i) {
-        uint64_t c = cnt3[i];
-        pairs += c * (c > 0 ? c - 1ULL : 0ULL);
-    }
-    double simpson_u = static_cast<double>(pairs) / (static_cast<double>(n3) * static_cast<double>(n3 - 1));
-    if (simpson_u > 0.14) { out.clear(); return true; }
-    return false;
+    bool lc = extract_open_syncmers_impl<false, false, true>(seq, len,
+        [&](uint32_t kpos, bool is_rev, uint64_t h) {
+            out.push_back({h, kpos, static_cast<uint8_t>(is_rev ? 1 : 0)});
+        });
+    if (lc) out.clear();
+    return lc;
 }
 
-// Single-pass forward open-syncmer extraction on the complemented (non-reversed) sequence comp(seq).
-// Produces bit-exact (pos, is_rev, hash) identical to extract_open_syncmers(comp(seq), len) with zero allocation.
 inline void extract_open_syncmers_complemented(const char* seq, size_t len, std::vector<Syncmer>& out) noexcept {
-    static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
-    constexpr int SREV_RSHIFT = 2 * (K_MER - S_MER);
     out.clear();
     if (len < static_cast<size_t>(K_MER)) return;
-    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
-    uint64_t kfwd = 0, krev = 0;
-    size_t run = 0;
-    uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
     const size_t est = len / 7U + 8U;
     if (out.capacity() < est) out.reserve(est);
-
-    for (size_t i = 0; i < len; ++i) {
-        uint8_t b = SYN_BASE_LUT[p[i]];
-        if (b >= 4) [[unlikely]] {
-            kfwd = krev = 0;
-            run = 0;
-            continue;
-        }
-        uint64_t bu = static_cast<uint64_t>(b ^ 3U); // complemented forward base
-        uint64_t bc = static_cast<uint64_t>(b);      // complement of complemented base
-        kfwd = (kfwd << 2) | bu;
-        krev = (krev >> 2) | (bc << K_SHIFT);
-        ++run;
-
-        if (run >= static_cast<size_t>(S_MER)) [[likely]] {
-            uint64_t sfwd = kfwd & S_MASK;
-            uint64_t srev = krev >> SREV_RSHIFT;
-            uint64_t scan = (sfwd < srev) ? sfwd : srev;
-            uint64_t sh = lit::splitmix64(scan);
-            w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
-
-            if (run >= static_cast<size_t>(K_MER)) [[likely]] {
-                uint64_t m01 = (w0 < w1) ? w0 : w1;
-                uint64_t m23 = (w2 < w3) ? w2 : w3;
-                uint64_t m56 = (w5 < w6) ? w5 : w6;
-                uint64_t m78 = (w7 < w8) ? w7 : w8;
-                uint64_t mL = (m01 < m23) ? m01 : m23;
-                uint64_t mR = (m56 < m78) ? m56 : m78;
-                uint64_t mOther = (mL < mR) ? mL : mR;
-                if (w4 < mOther) [[unlikely]] {
-                    uint32_t kpos = static_cast<uint32_t>(i - static_cast<size_t>(K_MER - 1));
-                    uint64_t kf = kfwd & K_MASK;
-                    bool is_rev = (krev < kf);
-                    uint64_t kcan = is_rev ? krev : kf;
-                    out.push_back({lit::splitmix64(kcan), kpos, static_cast<uint8_t>(is_rev ? 1 : 0)});
-                }
-            }
-        }
-    }
+    (void)extract_open_syncmers_impl<false, true, false>(seq, len,
+        [&](uint32_t kpos, bool is_rev, uint64_t h) {
+            out.push_back({h, kpos, static_cast<uint8_t>(is_rev ? 1 : 0)});
+        });
 }
 
 // Mirror observed read host-Bloom mask onto complement-query syncmers (exact RC- & mate-swap-invariant).
@@ -612,66 +535,9 @@ inline void mirror_host_mask_to_comp(const std::vector<Syncmer>& s,
     }
 }
 
-// Extract open syncmers from the reversed-without-complement sequence (no allocation!).
 template <typename Fn>
 inline void extract_open_syncmers_reversed(const char* seq, size_t len, Fn&& cb) noexcept {
-    static_assert(W_SYN == 9 && T_OFF == 4, "branchless shift-register assumes W_SYN == 9, T_OFF == 4");
-    if (len < static_cast<size_t>(K_MER)) return;
-    static constexpr uint8_t BASE_LUT[256] = {
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
-        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
-        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
-    };
-    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq);
-    uint64_t kfwd = 0, krev = 0;
-    uint64_t sfwd = 0, srev = 0;
-    size_t run = 0;
-    // 9-element register shift window: w0 = oldest, w4 = center, w8 = newest.
-    // w4 is the strict unique minimum iff w4 < min(w0..w3, w5..w8).
-    uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0, w8 = 0;
-
-    for (size_t i = 0; i < len; ++i) {
-        uint8_t b = BASE_LUT[p[len - 1 - i]];
-        if (b >= 4) [[unlikely]] {
-            kfwd = krev = sfwd = srev = 0;
-            run = 0;
-            continue;
-        }
-        uint64_t bu = b;
-        uint64_t bc = b ^ 3ULL;
-        kfwd = ((kfwd << 2) | bu) & K_MASK;
-        krev = (krev >> 2) | (bc << K_SHIFT);
-        sfwd = ((sfwd << 2) | bu) & S_MASK;
-        srev = (srev >> 2) | (bc << S_SHIFT);
-        ++run;
-
-        if (run >= static_cast<size_t>(S_MER)) {
-            uint64_t scan = (sfwd < srev) ? sfwd : srev;
-            uint64_t sh = lit::splitmix64(scan);
-            w0 = w1; w1 = w2; w2 = w3; w3 = w4; w4 = w5; w5 = w6; w6 = w7; w7 = w8; w8 = sh;
-
-            if (run >= static_cast<size_t>(K_MER)) {
-                uint64_t m01 = (w0 < w1) ? w0 : w1;
-                uint64_t m23 = (w2 < w3) ? w2 : w3;
-                uint64_t m56 = (w5 < w6) ? w5 : w6;
-                uint64_t m78 = (w7 < w8) ? w7 : w8;
-                uint64_t mL = (m01 < m23) ? m01 : m23;
-                uint64_t mR = (m56 < m78) ? m56 : m78;
-                uint64_t mOther = (mL < mR) ? mL : mR;
-                if (w4 < mOther) [[unlikely]] {
-                    uint32_t kpos = static_cast<uint32_t>(i - static_cast<size_t>(K_MER - 1));
-                    bool is_rev = (krev < kfwd);
-                    uint64_t kcan = is_rev ? krev : kfwd;
-                    cb(kpos, is_rev, lit::splitmix64(kcan));
-                }
-            }
-        }
-    }
+    (void)extract_open_syncmers_impl<true, false, false>(seq, len, std::forward<Fn>(cb));
 }
 
 // On-disk metadata records (POD, 8-byte aligned).

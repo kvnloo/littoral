@@ -421,7 +421,7 @@ inline void chain_read_anchors_span(ChainScratch& sc,
         rc.q_span = aend.dir_q - sc.dp_start_q[best_idx] + static_cast<uint32_t>(K_MER);
         rc.anchor_end_idx = static_cast<uint32_t>(sc.sketch_pool.size());
 
-        if (ani_thresh != nullptr && !is_decoy && eid < n_targets && rc.n_seeds >= 1) {
+        if (ani_thresh != nullptr && !is_decoy && eid < n_targets) {
             uint64_t ath = ani_thresh[eid];
             rc.has_tb = (is_dense_entity != nullptr) ? 1 : 0;
             rc.tb_begin = static_cast<uint32_t>(sc.tb_sync_idx.size());
@@ -661,46 +661,6 @@ inline uint64_t execute_batched_radix_gather(std::vector<RadixQueryItem>& items,
     return dirty_mask;
 }
 
-// Compute anchors for one read against a RadixTableView (skipping host Bloom hits).
-inline void gather_read_anchors(const std::vector<Syncmer>& syncs,
-                                const std::vector<uint8_t>& is_host,
-                                size_t read_len,
-                                const RadixTableView& tbl,
-                                std::vector<Anchor>& out_anchors,
-                                bool collect_sync_idx,
-                                const uint64_t* ani_thresh = nullptr,
-                                uint32_t n_targets = 0,
-                                const uint8_t* pos_shifts = nullptr) {
-    (void)ani_thresh;
-    out_anchors.clear();
-    if (!tbl.valid || syncs.empty() || read_len < static_cast<size_t>(K_MER)) return;
-    const uint32_t max_q = static_cast<uint32_t>(read_len - static_cast<size_t>(K_MER));
-    const size_t ns = syncs.size();
-    const uint32_t fmt_ver = tbl.format_version;
-    constexpr size_t PF = 12;
-    uint64_t inline_buf = 0;
-    const uint64_t* ptr = nullptr;
-    uint32_t cnt = 0;
-    for (size_t si = 0; si < std::min(ns, PF); ++si) {
-        if (is_host.empty() || !is_host[si]) tbl.prefetch_prefix(syncs[si].hash);
-    }
-    for (size_t si = 0; si < ns; ++si) {
-        if (si + PF < ns && (is_host.empty() || !is_host[si + PF])) tbl.prefetch_prefix(syncs[si + PF].hash);
-        if (!is_host.empty() && is_host[si]) continue;
-        const Syncmer& sm = syncs[si];
-        if (!tbl.lookup(sm.hash, ptr, cnt, inline_buf)) continue;
-        const uint32_t sidx = (collect_sync_idx && si < UINT32_MAX) ? static_cast<uint32_t>(si) : UINT32_MAX;
-        for (uint32_t c = 0; c < cnt; ++c) {
-            const DecodedPosting dp = decode_posting(fmt_ver, ptr[c]);
-            const uint8_t pshift = (pos_shifts != nullptr && dp.entity_id < n_targets) ? pos_shifts[dp.entity_id] : POS_SHIFT_MIN;
-            const uint8_t orient = static_cast<uint8_t>(sm.is_rev ^ dp.is_rev);
-            const uint32_t rpos = (pshift <= 7U) ? static_cast<uint32_t>(dp.pos_q << pshift) : dp.pos_q;
-            const uint32_t dq = (orient == 0) ? sm.pos : (max_q - sm.pos);
-            out_anchors.push_back(Anchor{make_anchor_key(dp.entity_id, dp.is_decoy != 0U, orient), rpos, dq, dp.bin_id, sidx});
-        }
-    }
-}
-
 inline bool is_concordant_fr(const ReadChain& a, const ReadChain& b) noexcept {
     if (a.orient == b.orient) return false;
     const ReadChain& fwd = (a.orient == 0) ? a : b;
@@ -794,10 +754,6 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                 for (size_t b = i2; b < e2; ++b) {
                     if (is_concordant_fr(c1[a], c2[b])) {
                         int32_t sc = c1[a].score + c2[b].score + K_MER;
-                        uint64_t rs = std::min(c1[a].ref_start, c2[b].ref_start);
-                        uint64_t re = std::max(c1[a].ref_end, c2[b].ref_end);
-                        uint64_t es = std::min(c1[a].ext_start, c2[b].ext_start);
-                        uint64_t ee = std::max(c1[a].ext_end, c2[b].ext_end);
                         bool take = (conc1_i < 0 || sc > conc_score);
                         if (!take && sc == conc_score) {
                             auto ckey = [&](const ReadChain& x, const ReadChain& y) noexcept {
@@ -814,7 +770,6 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                                     static_cast<uint16_t>(UINT16_MAX - f.pad2), static_cast<uint16_t>(UINT16_MAX - r.pad2),
                                     fs.first, fs.second, rs2.first, rs2.second);
                             };
-                            (void)rs; (void)re; (void)es; (void)ee;
                             take = ckey(c1[a], c2[b]) < ckey(c1[conc1_i], c2[conc2_i]);
                         }
                         if (take) {
@@ -1008,7 +963,6 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
         };
         for (auto& fh : out_targets) {
             if (fh.q_dll > 2) break;
-            if (fh.is_decoy) continue;
             bool dense = (is_dense_entity[fh.entity_id] != 0);
             if (fh.concordant) {
                 const ReadChain& conc1 = c1[fh.c1_idx];

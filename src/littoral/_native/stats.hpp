@@ -94,6 +94,21 @@ inline double reg_ibeta(double a, double b, double x) noexcept {
     return 1.0 - front * betacf(b, a, 1.0 - x) / b;
 }
 
+inline double log_reg_ibeta(double a, double b, double x) noexcept {
+    if (x <= 0.0) return -1e300;
+    if (x >= 1.0) return 0.0;
+    if (x < (a + 1.0) / (a + b + 2.0)) {
+        const double lbeta = std::lgamma(a) + std::lgamma(b) - std::lgamma(a + b);
+        const double cf = betacf(a, b, x);
+        if (!(cf > 0.0) || !std::isfinite(cf)) return -1e300;
+        const double out = a * std::log(x) + b * std::log1p(-x) - lbeta + std::log(cf / a);
+        return (out > 0.0) ? 0.0 : out;
+    }
+    const double comp = reg_ibeta(b, a, 1.0 - x);
+    if (comp >= 1.0) return -700.0;
+    return std::log1p(-comp);
+}
+
 // Exact Student-t upper-tail survival P(T_df >= t) for t >= 0, df >= 1.
 inline double student_t_sf(double t, int df) noexcept {
     if (df <= 0 || t <= 0.0) return 0.5;
@@ -247,6 +262,247 @@ inline void occupancy_moments(double n_balls, uint32_t n_bins, double& eu, doubl
     double q2 = (n_bins > 2) ? std::exp(n_balls * std::log1p(-2.0 / b)) : 0.0;
     var = b * q1 + b * (b - 1.0) * q2 - b * b * q1 * q1;
     if (var < 0.0) var = 0.0;
+}
+
+// Exact continuous Negative-Binomial log P(X = 0) = -(1/phi) * log(1 + phi * mu)
+// for mean mu >= 0 and overdispersion phi = 1/r >= 0 (reduces to -mu at phi = 0).
+inline double nb_log_p0(double mu, double phi) noexcept {
+    if (mu <= 0.0) return 0.0;
+    if (phi <= 0.0) return -mu;
+    const double x = phi * mu;
+    if (x <= 1e-6) {
+        return -mu * (1.0 - 0.5 * x + (x * x) / 3.0 - (x * x * x) / 4.0);
+    }
+    return -std::log1p(x) / phi;
+}
+
+// Rising factorial log(prod_{j=0}^{c-1} (1 + j * phi)) without catastrophic cancellation as phi -> 0+.
+inline double nb_log_rf(uint32_t c, double phi) noexcept {
+    if (phi <= 0.0 || c <= 1U) return 0.0;
+    const double cd = static_cast<double>(c);
+    if (c <= 4096U && (c <= 32U || cd * phi < 0.05)) {
+        double s = 0.0;
+        for (uint32_t j = 1U; j < c; ++j) s += std::log1p(static_cast<double>(j) * phi);
+        return s;
+    }
+    if (cd * phi < 1e-3) {
+        // Exact O(1) 4-term Maclaurin power sum of sum_{j=1}^{m} log(1 + j*phi), m = c - 1.
+        const double m = cd - 1.0;
+        const double s1 = 0.5 * m * (m + 1.0);
+        const double s2 = m * (m + 1.0) * (2.0 * m + 1.0) / 6.0;
+        const double s3 = s1 * s1;
+        const double s4 = m * (m + 1.0) * (2.0 * m + 1.0) * (3.0 * m * m + 3.0 * m - 1.0) / 30.0;
+        const double p2 = phi * phi;
+        return phi * s1 - 0.5 * p2 * s2 + (p2 * phi / 3.0) * s3 - 0.25 * p2 * p2 * s4;
+    }
+    const double r = 1.0 / phi;
+    return std::lgamma(cd + r) - std::lgamma(r) + cd * std::log(phi);
+}
+
+// Exact continuous log P(NB(mu, phi) = c) for c >= 0, mu >= 0, phi >= 0.
+inline double nb_log_pmf(uint32_t c, double mu, double phi) noexcept {
+    if (mu <= 0.0) return (c == 0U) ? 0.0 : -1e300;
+    const double lp0 = nb_log_p0(mu, phi);
+    if (c == 0U) return lp0;
+    const double cd = static_cast<double>(c);
+    if (phi <= 0.0) {
+        return cd * std::log(mu) - mu - std::lgamma(cd + 1.0);
+    }
+    const double q = mu / (1.0 + phi * mu);
+    return lp0 + nb_log_rf(c, phi) - std::lgamma(cd + 1.0) + cd * std::log(q);
+}
+
+// Exact continuous log P(NB(mu, phi) >= k) for k >= 0, mu >= 0, phi >= 0.
+// Smoothly equals log_poisson_sf(k, mu) as phi -> 0+ without discontinuity.
+inline double nb_log_sf(uint64_t k, double mu, double phi) noexcept {
+    if (k == 0ULL) return 0.0;
+    if (mu <= 0.0) return -1e300;
+    if (phi <= 0.0) return log_poisson_sf(k, mu);
+    const double kd = static_cast<double>(k);
+    if (phi >= 1e-4) {
+        const double r = 1.0 / phi;
+        const double x = (phi * mu) / (1.0 + phi * mu);
+        return log_reg_ibeta(kd, r, x);
+    }
+    // Small-phi regime (0 < phi < 1e-4): exact series/complement avoids lgamma(1/phi) cancellation.
+    const double q = mu / (1.0 + phi * mu);
+    if (kd > mu) {
+        const double lp_k = nb_log_pmf(static_cast<uint32_t>(std::min<uint64_t>(k, UINT32_MAX)), mu, phi);
+        double sum = 1.0;
+        double term = 1.0;
+        for (int j = 1; j <= 10000; ++j) {
+            const double cd = kd + static_cast<double>(j);
+            term *= ((1.0 + (cd - 1.0) * phi) / cd) * q;
+            sum += term;
+            if (term < sum * 1e-14) break;
+        }
+        const double out = lp_k + std::log(sum);
+        return (out > 0.0) ? 0.0 : out;
+    }
+    if (k <= 2000ULL) {
+        double lp = nb_log_p0(mu, phi);
+        double max_t = lp;
+        const uint32_t ku = static_cast<uint32_t>(k);
+        double lps[2000];
+        lps[0] = lp;
+        for (uint32_t c = 1U; c < ku; ++c) {
+            const double cd = static_cast<double>(c);
+            lp += std::log(((1.0 + (cd - 1.0) * phi) / cd) * q);
+            lps[c] = lp;
+            if (lp > max_t) max_t = lp;
+        }
+        double sum = 0.0;
+        for (uint32_t c = 0U; c < ku; ++c) {
+            if (lps[c] > max_t - 50.0) sum += std::exp(lps[c] - max_t);
+        }
+        const double cdf = std::exp(max_t) * sum;
+        if (cdf >= 1.0) return -700.0;
+        return std::log1p(-cdf);
+    }
+    const double sd = std::sqrt(mu * (1.0 + phi * mu));
+    const double z = (kd - 0.5 - mu) / sd;
+    const double sf = 0.5 * std::erfc(z * 0.7071067811865475);
+    return std::log(std::max(1e-300, sf));
+}
+
+// Continuous NB occupancy probability P(X >= 1) = 1 - (1 + phi * mu)^(-1/phi).
+inline double nb_p_plus(double phi, double mu) noexcept {
+    if (mu <= 0.0) return 0.0;
+    const double lp0 = nb_log_p0(mu, phi);
+    return (lp0 <= -40.0) ? 1.0 : -std::expm1(lp0);
+}
+
+// One-step Picard conservative lower bound on NB overdispersion phi = 1/r from
+// zero-inflation-invariant within-occupied-bin excess dispersion psi = max(0, s_+^2 - mu_+) / mu_+^2.
+// Satisfies psi <= nb_dispersion_from_psi(psi, mu) <= phi_true under H0: NB(mu, phi_true),
+// equals 0 identically for any Zero-Inflated Poisson or constant-depth amplicon (psi == 0),
+// and bounds the occupancy boost smoothly by psi / log(1 + psi) as mu -> 0+.
+inline double nb_dispersion_from_psi(double psi, double mu) noexcept {
+    if (!(psi > 0.0) || !(mu > 0.0)) return 0.0;
+    const double p = nb_p_plus(psi, mu);
+    if (!(p > 1e-12)) return 0.0;
+    return psi / p;
+}
+
+// Continuous dispersion-aware Lander-Waterman / NB occupancy E[U] and Var[U].
+// Reduces identically to occupancy_moments at psi == 0 and is machine-continuous as psi -> 0+.
+inline void nb_occupancy_moments(double n_balls, uint32_t n_bins, double psi,
+                                 double& eu, double& var) noexcept {
+    if (n_bins == 0 || n_balls <= 0.0) {
+        eu = 0.0;
+        var = 0.0;
+        return;
+    }
+    if (n_bins == 1) {
+        eu = 1.0;
+        var = 0.0;
+        return;
+    }
+    if (!(psi > 0.0)) {
+        occupancy_moments(n_balls, n_bins, eu, var);
+        return;
+    }
+    const double b = static_cast<double>(n_bins);
+    const double mu_eff = -n_balls * std::log1p(-1.0 / b);
+    const double phi = nb_dispersion_from_psi(psi, n_balls / b);
+    const double lp0 = nb_log_p0(mu_eff, phi);
+    const double q1 = (lp0 <= -700.0) ? 0.0 : std::exp(lp0);
+    eu = b * (1.0 - q1);
+    var = std::max(0.0, b * q1 * (1.0 - q1));
+}
+
+// Block-free, rotation- and reversal-invariant minimum of within-occupied-bin excess
+// dispersion psi = max(0, s_+^2 - mu_+) / mu_+^2 over all circular semicircular arcs
+// [theta, theta + floor(n_bins_tot / 2)) mod n_bins_tot (exact O(u log u) event sweep).
+// Returns 0 identically for any Zero-Inflated Poisson, constant-depth tiled amplicon,
+// or localized artifact occupying <= 50% of the chromosome.
+inline double circular_half_within_dispersion(const uint32_t* bins, const uint32_t* cnts,
+                                              size_t n_occ, uint32_t n_bins_tot) {
+    if (bins == nullptr || cnts == nullptr || n_occ < 2U || n_bins_tot < 4U) return 0.0;
+    constexpr double OCC_NB_ARC_FRAC = 0.5;
+    const uint32_t L = std::clamp<uint32_t>(static_cast<uint32_t>(std::llround(static_cast<double>(n_bins_tot) * OCC_NB_ARC_FRAC)), 1U, n_bins_tot - 1U);
+    struct ArcEv {
+        uint32_t t;
+        uint32_t c;
+        int8_t delta;
+        bool operator<(const ArcEv& o) const noexcept { return t < o.t; }
+    };
+    // Portable exact 128-bit unsigned accumulator for sum(c^2) to prevent sliding-window drift.
+    struct U128 {
+        uint64_t hi = 0ULL;
+        uint64_t lo = 0ULL;
+        void add(uint64_t v) noexcept {
+            const uint64_t prev = lo;
+            lo += v;
+            if (lo < prev) hi += 1ULL;
+        }
+        void sub(uint64_t v) noexcept {
+            const uint64_t prev = lo;
+            lo -= v;
+            if (lo > prev) hi -= 1ULL;
+        }
+        double to_double() const noexcept {
+            return static_cast<double>(hi) * 18446744073709551616.0 + static_cast<double>(lo);
+        }
+    };
+    std::vector<ArcEv> events;
+    events.reserve(n_occ * 2U);
+    uint64_t s1 = 0ULL;
+    U128 s2{};
+    uint32_t cnt = 0U;
+    for (size_t i = 0; i < n_occ; ++i) {
+        const uint32_t b = bins[i];
+        const uint32_t c = cnts[i];
+        if (b >= n_bins_tot || c == 0U) continue;
+        const uint64_t c64 = static_cast<uint64_t>(c);
+        if (b < L) {
+            s1 += c64;
+            s2.add(c64 * c64);
+            ++cnt;
+        }
+        const uint32_t t_enter = (b + n_bins_tot - L + 1U) % n_bins_tot;
+        const uint32_t t_leave = (b + 1U) % n_bins_tot;
+        if (t_enter != 0U) events.push_back({t_enter, c, +1});
+        if (t_leave != 0U) events.push_back({t_leave, c, -1});
+    }
+    std::sort(events.begin(), events.end());
+
+    double min_psi = std::numeric_limits<double>::infinity();
+    uint32_t prev_t = 0U;
+    size_t idx = 0U;
+    const size_t ne = events.size();
+    for (;;) {
+        const uint32_t next_t = (idx < ne) ? events[idx].t : n_bins_tot;
+        if (next_t > prev_t) {
+            if (cnt < 2U) return 0.0;
+            const double cd = static_cast<double>(cnt);
+            const double s1d = static_cast<double>(s1);
+            const double m = s1d / cd;
+            if (m <= 1.0) return 0.0;
+            const double s2d = s2.to_double();
+            const double var = std::max(0.0, (s2d - (s1d * s1d) / cd) / (cd - 1.0));
+            if (var <= m) return 0.0;
+            const double psi = (var - m) / (m * m);
+            if (psi < min_psi) min_psi = psi;
+        }
+        if (idx >= ne) break;
+        const uint32_t cur_t = events[idx].t;
+        while (idx < ne && events[idx].t == cur_t) {
+            const uint64_t c64 = static_cast<uint64_t>(events[idx].c);
+            if (events[idx].delta > 0) {
+                s1 += c64;
+                s2.add(c64 * c64);
+                ++cnt;
+            } else {
+                s1 -= c64;
+                s2.sub(c64 * c64);
+                --cnt;
+            }
+            ++idx;
+        }
+        prev_t = cur_t;
+    }
+    return std::isfinite(min_psi) ? min_psi : 0.0;
 }
 
 // Stevens (1939) exact circular-covering upper tail bound for m occupied bins inside
@@ -418,8 +674,45 @@ inline double zip_occupancy_log_glrt(uint64_t n_sum, uint32_t n_occ, double b0) 
     return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
 }
 
-inline double zip_occupancy_log10_glrt(uint64_t n_sum, uint32_t n_occ, double b0) noexcept {
-    return zip_occupancy_log_glrt(n_sum, n_occ, b0) / std::log(10.0);
+// Exact continuous one-sided Zero-Inflated Negative Binomial (ZINB) vs NB log-likelihood ratio
+// (in nats, >= 0) at dispersion phi >= 0; reduces identically to zip_occupancy_log_glrt at phi = 0.
+inline double zinb_occupancy_log_glrt(uint64_t n_sum, uint32_t n_occ, double b0, double phi) noexcept {
+    if (phi <= 0.0) return zip_occupancy_log_glrt(n_sum, n_occ, b0);
+    if (n_occ == 0U || b0 <= 0.0 || n_sum <= static_cast<uint64_t>(n_occ)) return 0.0;
+    const double u = static_cast<double>(n_occ);
+    if (u >= b0) return 0.0;
+    const double n = static_cast<double>(n_sum);
+    const double r_mean = n / u;
+    // Solve E_ZTNB[X; mu1, phi] = mu1 / nb_p_plus(phi, mu1) = r_mean (strictly increasing in mu1).
+    double lo = 0.0;
+    double hi = std::max(2.0, r_mean * 2.0 + 1.0);
+    for (int it = 0; it < 50; ++it) {
+        const double p = nb_p_plus(phi, hi);
+        if ((p > 0.0 && hi / p >= r_mean) || hi >= 1e9) break;
+        hi *= 2.0;
+    }
+    for (int it = 0; it < 60; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        const double p = nb_p_plus(phi, mid);
+        const double f = (p > 1e-15) ? (mid / p) : 1.0;
+        if (f < r_mean) lo = mid;
+        else hi = mid;
+    }
+    const double mu1 = 0.5 * (lo + hi);
+    const double det1 = nb_p_plus(phi, mu1);
+    if (det1 <= 1e-12) return 0.0;
+    const double alpha1 = (u / b0) / det1;
+    if (alpha1 >= 1.0) return 0.0;
+    const double q1 = mu1 / (1.0 + phi * mu1);
+    const double ll1 = u * std::log(std::max(1e-300, alpha1))
+                     + u * nb_log_p0(mu1, phi)
+                     + n * std::log(std::max(1e-300, q1))
+                     + (b0 - u) * std::log1p(-u / b0);
+    const double mu0 = n / b0;
+    const double q0 = mu0 / (1.0 + phi * mu0);
+    const double ll0 = b0 * nb_log_p0(mu0, phi) + n * std::log(std::max(1e-300, q0));
+    const double diff = ll1 - ll0;
+    return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
 }
 
 // Mode-centered exact moments and interval mass of doubly-truncated Poisson (1 <= X <= T).
@@ -609,8 +902,238 @@ inline double dtp_tail_log_glrt(uint32_t cum_n, uint64_t cum_s, uint32_t obs_gt,
 // treating the n_hi outlier bins as occupied above T (b_rem = b0 - n_hi). Under H0, 2 * return_val
 // follows 0.5 * delta_0 + 0.5 * chi2_1 (one-sided p = 0.5 * erfc(sqrt(return_val))).
 // Note: permutes nz_cnts in place via nth_element; result is strictly invariant to input order.
-inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
-                                     double tail_alpha = 0.01) {
+// Mode-centered exact moments and interval mass of doubly-truncated NB (1 <= X <= T)
+// parameterized by q = mu / (1 + phi * mu) in (0, 1 / phi] (reduces identically to dtp_moments at phi = 0).
+inline void dtnb_moments_q(double q, double phi, uint32_t T, double& mean, double& var,
+                           double& p_in, double& p_gt) noexcept {
+    if (T <= 1U || q <= 0.0) {
+        mean = 1.0; var = 0.0; p_in = 0.0; p_gt = 0.0;
+        return;
+    }
+    if (q < 1e-8 && (phi <= 0.0 || phi * q < 1e-8)) {
+        const double h = 0.5 * (1.0 + std::max(0.0, phi)) * q;
+        mean = 1.0 + h;
+        var = h;
+        p_in = q;
+        p_gt = (T == 2U) ? ((1.0 + std::max(0.0, phi)) * (1.0 + 2.0 * std::max(0.0, phi)) * q * q * q / 6.0) : 0.0;
+        return;
+    }
+    uint32_t mode = 1U;
+    if (phi <= 0.0) {
+        mode = static_cast<uint32_t>(std::min<double>(std::floor(q), static_cast<double>(T)));
+    } else if (phi * q >= 1.0 - 1e-12) {
+        mode = (phi <= 1.0) ? T : 1U;
+    } else {
+        const double m_raw = std::max(0.0, (1.0 - phi) * q / (1.0 - phi * q));
+        mode = static_cast<uint32_t>(std::min<double>(std::floor(m_raw), static_cast<double>(T)));
+    }
+    if (mode < 1U) mode = 1U;
+
+    double sw = 1.0;
+    double sc = static_cast<double>(mode);
+    double sc2 = sc * sc;
+    double w = 1.0;
+    for (uint32_t c = mode + 1U; c <= T; ++c) {
+        const double cd = static_cast<double>(c);
+        w *= ((1.0 + (cd - 1.0) * phi) / cd) * q;
+        if (w < 1e-18) break;
+        sw += w;
+        sc += cd * w;
+        sc2 += cd * cd * w;
+    }
+    w = 1.0;
+    for (uint32_t c = mode; c-- > 1U;) {
+        const double cd = static_cast<double>(c);
+        w *= (cd + 1.0) / ((1.0 + cd * phi) * q);
+        if (w < 1e-18) break;
+        sw += w;
+        sc += cd * w;
+        sc2 += cd * cd * w;
+    }
+    mean = sc / sw;
+    var = std::max(0.0, sc2 / sw - mean * mean);
+    if (phi > 0.0 && phi * q >= 1.0 - 1e-15) {
+        p_in = 0.0;
+        p_gt = 1.0;
+        return;
+    }
+    const double mu = (phi > 0.0) ? (q / (1.0 - phi * q)) : q;
+    const double lp = nb_log_p0(mu, phi) + nb_log_rf(mode, phi)
+                    - std::lgamma(static_cast<double>(mode + 1U))
+                    + static_cast<double>(mode) * std::log(q) + std::log(sw);
+    p_in = (lp > -700.0) ? std::min(1.0, std::exp(lp)) : 0.0;
+    const double det = nb_p_plus(phi, mu);
+    p_gt = std::max(0.0, det - p_in);
+}
+
+// Mode-centered log-space normalizing constant and mean of right-truncated NB (0 <= X <= T)
+// parameterized by q = mu / (1 + phi * mu) in (0, 1 / phi] (reduces identically to rtp_log_stats at phi = 0).
+inline void rtnb_log_stats_q(double q, double phi, uint32_t T, double& mean_le, double& log_z) noexcept {
+    if (q <= 0.0 || T == 0U) {
+        mean_le = 0.0;
+        log_z = 0.0;
+        return;
+    }
+    if (q < 1e-8 && (phi <= 0.0 || phi * q < 1e-8)) {
+        mean_le = q / (1.0 + q);
+        log_z = std::log1p(q);
+        return;
+    }
+    uint32_t mode = 0U;
+    if (phi <= 0.0) {
+        mode = static_cast<uint32_t>(std::min<double>(std::floor(q), static_cast<double>(T)));
+    } else if (phi * q >= 1.0 - 1e-12) {
+        mode = (phi <= 1.0) ? T : 0U;
+    } else {
+        const double m_raw = std::max(0.0, (1.0 - phi) * q / (1.0 - phi * q));
+        mode = static_cast<uint32_t>(std::min<double>(std::floor(m_raw), static_cast<double>(T)));
+    }
+    double sw = 1.0;
+    double sc = static_cast<double>(mode);
+    double w = 1.0;
+    for (uint32_t c = mode + 1U; c <= T; ++c) {
+        const double cd = static_cast<double>(c);
+        w *= ((1.0 + (cd - 1.0) * phi) / cd) * q;
+        if (w < 1e-18) break;
+        sw += w;
+        sc += cd * w;
+    }
+    w = 1.0;
+    for (uint32_t c = mode; c-- > 0U;) {
+        const double cd = static_cast<double>(c);
+        w *= (cd + 1.0) / ((1.0 + cd * phi) * q);
+        if (w < 1e-18) break;
+        sw += w;
+        sc += cd * w;
+    }
+    mean_le = sc / sw;
+    log_z = nb_log_rf(mode, phi) - std::lgamma(static_cast<double>(mode + 1U))
+          + static_cast<double>(mode) * std::log(q) + std::log(sw);
+}
+
+// Invert doubly-truncated NB mean E[X | 1 <= X <= T; q, phi] = r over q in (0, q_max],
+// where q_max = 1 / phi for phi > 0 and +inf for phi = 0.
+inline double solve_dtnb_q(double r, double phi, uint32_t T, bool& hit_cap) noexcept {
+    hit_cap = false;
+    if (T <= 1U || r <= 1.0 + 1e-12) return 0.0;
+    const double td = static_cast<double>(T);
+    if (phi <= 0.0) {
+        const double lam = solve_dtp_lambda(r, T);
+        if (!std::isfinite(lam)) { hit_cap = true; return std::numeric_limits<double>::infinity(); }
+        return lam;
+    }
+    if (r >= td - 1e-12) { hit_cap = true; return 1.0 / phi; }
+    const double q_max = 1.0 / phi;
+    double m_cap = 0.0, v_cap = 0.0, pi_cap = 0.0, pg_cap = 0.0;
+    dtnb_moments_q(q_max, phi, T, m_cap, v_cap, pi_cap, pg_cap);
+    if (r >= m_cap - 1e-12) {
+        hit_cap = true;
+        return q_max;
+    }
+    double lo = 0.0;
+    double hi = std::min(q_max, std::max(1e-6, 2.0 * (r - 1.0) / (1.0 + phi)));
+    double m = 0.0, v = 0.0, pi = 0.0, pg = 0.0;
+    for (int it = 0; it < 50; ++it) {
+        dtnb_moments_q(hi, phi, T, m, v, pi, pg);
+        if (m >= r || hi >= q_max) break;
+        hi = std::min(q_max, hi * 2.0);
+    }
+    for (int it = 0; it < 60; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        dtnb_moments_q(mid, phi, T, m, v, pi, pg);
+        if (m < r) lo = mid;
+        else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+// Exact continuous one-sided log-likelihood ratio (in nats, >= 0) testing H0: X ~ ZTNB(mu, phi)
+// (right-censored above T) against H1: bulk 1 <= X <= T ~ DTNB(mu, phi) with excess upper-tail mass.
+// Reduces identically to dtp_tail_log_glrt as phi -> 0+.
+inline double dtnb_tail_log_glrt(uint32_t cum_n, uint64_t cum_s, uint32_t obs_gt,
+                                 uint32_t T, double phi) noexcept {
+    if (phi <= 0.0) return dtp_tail_log_glrt(cum_n, cum_s, obs_gt, T);
+    if (cum_n == 0U || obs_gt == 0U || T <= 1U) return 0.0;
+    const uint64_t cn64 = static_cast<uint64_t>(cum_n);
+    if (cum_s < cn64 || cum_s >= cn64 * static_cast<uint64_t>(T)) return 0.0;
+    const double cn = static_cast<double>(cum_n);
+    const double cs = static_cast<double>(cum_s);
+    const double og = static_cast<double>(obs_gt);
+    const double tot = cn + og;
+    const uint64_t t_next = static_cast<uint64_t>(T) + 1ULL;
+
+    double ll1 = 0.0;
+    double lo_x = -20.0;
+    if (cum_s > cn64) {
+        bool hit_cap = false;
+        const double q_t = solve_dtnb_q(cs / cn, phi, T, hit_cap);
+        if (hit_cap || q_t <= 1e-12 || phi * q_t >= 1.0 - 1e-12) return 0.0;
+        const double mu_t = q_t / (1.0 - phi * q_t);
+        if (!std::isfinite(mu_t) || mu_t <= 1e-9) return 0.0;
+        double mt = 0.0, vt = 0.0, pin = 0.0, pgt = 0.0;
+        dtnb_moments_q(q_t, phi, T, mt, vt, pin, pgt);
+        if (pin <= 1e-12) return 0.0;
+        const double lpg_t = nb_log_sf(t_next, mu_t, phi);
+        if (std::log(og) - std::log(cn) <= lpg_t - std::log(pin)) return 0.0;
+        ll1 = cs * std::log(q_t) + cn * nb_log_p0(mu_t, phi) - cn * std::log(pin)
+            + cn * std::log(cn / tot) + og * std::log(og / tot);
+        lo_x = std::log(mu_t);
+    } else {
+        ll1 = cn * std::log(cn / tot) + og * std::log(og / tot);
+        lo_x = -20.0;
+    }
+
+    auto eval_ll0 = [&](double x) noexcept -> double {
+        const double m = std::exp(x);
+        const double q = m / (1.0 + phi * m);
+        const double lp0 = nb_log_p0(m, phi);
+        const double lpg = nb_log_sf(t_next, m, phi);
+        if (lpg <= -1e100) return -1e300;
+        const double ldet = (lp0 <= -40.0) ? 0.0 : std::log(std::max(1e-300, -std::expm1(lp0)));
+        return cs * std::log(std::max(1e-300, q)) + cn * lp0 + og * lpg - tot * ldet;
+    };
+
+    if (cum_s == cn64) {
+        while (lo_x > -36.0 && eval_ll0(lo_x - 2.0) > eval_ll0(lo_x)) lo_x -= 2.0;
+    }
+    double hi_x = std::max(lo_x + 2.0, std::log(static_cast<double>(T) + 4.0));
+    double best_v = eval_ll0(lo_x);
+    for (int it = 0; it < 20; ++it) {
+        const double v = eval_ll0(hi_x);
+        if (v <= best_v || hi_x >= 16.0) break;
+        best_v = v;
+        hi_x += 2.0;
+    }
+    constexpr double GR = 0.6180339887498948482;
+    double a = lo_x, b = hi_x;
+    double c1 = b - GR * (b - a);
+    double c2 = a + GR * (b - a);
+    double f1 = eval_ll0(c1);
+    double f2 = eval_ll0(c2);
+    for (int it = 0; it < 64; ++it) {
+        if (f1 < f2) {
+            a = c1; c1 = c2; f1 = f2;
+            c2 = a + GR * (b - a);
+            f2 = eval_ll0(c2);
+        } else {
+            b = c2; c2 = c1; f2 = f1;
+            c1 = b - GR * (b - a);
+            f1 = eval_ll0(c1);
+        }
+    }
+    const double ll0 = std::max({f1, f2, eval_ll0(lo_x), eval_ll0(hi_x)});
+    const double diff = ll1 - ll0;
+    return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
+}
+
+// Unified continuous one-sided doubly-truncated Negative-Binomial (DTNB) occupancy GLRT
+// (in nats, >= 0) testing H0: covered genome fraction alpha >= alpha0 (b0 = alpha0 * B)
+// at dispersion phi >= 0 against H1: alpha < alpha0.
+// Equals dtp_occupancy_log_glrt continuously to machine precision as phi -> 0+, preserves
+// forward-search hotspot outlier immunity for all phi >= 0, and is strictly invariant to input order.
+inline double dtnb_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
+                                      double phi, double tail_alpha = 0.01) {
+    const double phi_pos = (phi > 0.0) ? phi : 0.0;
     const size_t u_sz = nz_cnts.size();
     if (u_sz == 0 || b0 <= 0.0) return 0.0;
     const uint32_t u32 = static_cast<uint32_t>(u_sz);
@@ -626,9 +1149,9 @@ inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
 
     std::nth_element(nz_cnts.begin(), nz_cnts.begin() + u_sz / 2, nz_cnts.end());
     const uint32_t med = nz_cnts[u_sz / 2];
-    // IEEE-754 saturation (exp(-40) < 2^-53): bulk is fully occupied (p_0 = 0).
-    if (med >= 40U) {
-        return zip_occupancy_log_glrt(sum_all, u32, b0);
+    // IEEE-754 saturation (P(X = 0 | mu = med, phi) < 2^-53): bulk is fully occupied.
+    if (nb_log_p0(static_cast<double>(med), phi_pos) <= -40.0) {
+        return zinb_occupancy_log_glrt(sum_all, u32, b0, phi_pos);
     }
 
     const uint32_t H = std::min<uint32_t>(cmax, 4096U);
@@ -647,7 +1170,7 @@ inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
         const uint32_t obs_gt = u32 - cum_n;
         if (obs_gt == 0U) break;
         if (cum_n >= DTP_MIN_BULK_BINS && cum_s < static_cast<uint64_t>(cum_n) * static_cast<uint64_t>(T)) {
-            const double g_tail = dtp_tail_log_glrt(cum_n, cum_s, obs_gt, T);
+            const double g_tail = dtnb_tail_log_glrt(cum_n, cum_s, obs_gt, T, phi_pos);
             if (0.5 * std::erfc(std::sqrt(g_tail)) < tail_alpha) break;
         }
         ++T;
@@ -658,7 +1181,9 @@ inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
     const uint32_t n_in = cum_n;
     const uint64_t s_in = cum_s;
     const uint32_t n_hi = u32 - n_in;
-    if (T == H && n_hi > 0U && n_in < DTP_MIN_BULK_BINS) return zip_occupancy_log_glrt(sum_all, u32, b0);
+    if (T == H && n_hi > 0U && n_in < DTP_MIN_BULK_BINS) {
+        return zinb_occupancy_log_glrt(sum_all, u32, b0, phi_pos);
+    }
     const double b_rem = b0 - static_cast<double>(n_hi);
     const double ni = static_cast<double>(n_in);
     if (n_in == 0U || s_in <= static_cast<uint64_t>(n_in) || b_rem <= ni) return 0.0;
@@ -668,50 +1193,71 @@ inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
     const double target = si / b_rem;
     if (target <= 1e-12 || target >= td - 1e-12) return 0.0;
 
-    // Null MLE lam0 solving E[X | 0 <= X <= T] = s_in / b_rem.
-    double lo = 0.0;
-    double hi = std::max(1.0, 2.0 * target);
-    double ml = 0.0, lz = 0.0;
-    for (int it = 0; it < 40; ++it) {
-        rtp_log_stats(hi, T, ml, lz);
-        if (ml >= target || hi >= 1e9) break;
-        hi *= 2.0;
-    }
-    for (int it = 0; it < 60; ++it) {
-        const double mid = 0.5 * (lo + hi);
-        rtp_log_stats(mid, T, ml, lz);
-        if (ml < target) lo = mid;
-        else hi = mid;
-    }
-    const double lam0 = 0.5 * (lo + hi);
+    // Constrained null MLE q0 in (0, q_max] solving E_RTNB[X | 0 <= X <= T; q0, phi] = s_in / b_rem.
+    const bool has_cap = (phi_pos > 0.0);
+    const double q_max = has_cap ? (1.0 / phi_pos) : std::numeric_limits<double>::infinity();
+    double q0 = 0.0;
     double ml0 = 0.0, lz0 = 0.0;
-    rtp_log_stats(lam0, T, ml0, lz0);
-    double ll0 = si * std::log(std::max(1e-300, lam0)) - b_rem * lz0;
+    bool q0_at_cap = false;
+    if (has_cap) {
+        rtnb_log_stats_q(q_max, phi_pos, T, ml0, lz0);
+        if (target >= ml0 - 1e-12) {
+            q0 = q_max;
+            q0_at_cap = true;
+        }
+    }
+    if (!q0_at_cap) {
+        double lo = 0.0;
+        double hi = has_cap ? std::min(q_max, std::max(1e-6, 2.0 * target))
+                            : std::max(1.0, 2.0 * target);
+        double ml = 0.0, lz = 0.0;
+        for (int it = 0; it < 50; ++it) {
+            rtnb_log_stats_q(hi, phi_pos, T, ml, lz);
+            if (ml >= target || (has_cap && hi >= q_max) || hi >= 1e9) break;
+            hi = has_cap ? std::min(q_max, hi * 2.0) : (hi * 2.0);
+        }
+        for (int it = 0; it < 60; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            rtnb_log_stats_q(mid, phi_pos, T, ml, lz);
+            if (ml < target) lo = mid;
+            else hi = mid;
+        }
+        q0 = 0.5 * (lo + hi);
+        rtnb_log_stats_q(q0, phi_pos, T, ml0, lz0);
+    }
+    double ll0 = si * std::log(std::max(1e-300, q0)) - b_rem * lz0;
 
     const double p_occ = ni / b_rem;
     const bool bulk_saturated = (s_in >= static_cast<uint64_t>(n_in) * static_cast<uint64_t>(T));
-    double lam1 = bulk_saturated ? std::numeric_limits<double>::infinity()
-                                 : solve_dtp_lambda(si / ni, T);
+    bool q1_at_cap = false;
+    const double q1 = bulk_saturated
+        ? (q1_at_cap = true, q_max)
+        : solve_dtnb_q(si / ni, phi_pos, T, q1_at_cap);
     double ll1 = 0.0;
-    if (!std::isfinite(lam1)) {
-        // Exact continuous lam1 -> inf limit: P_H1(X = T | X <= T) = p_occ, P_H1(X = 0 | X <= T) = 1 - p_occ.
+    if (!std::isfinite(q1)) {
+        // Exact continuous phi = 0, lam1 -> inf limit: P_H1(X = T | X <= T) = p_occ.
         ll1 = ni * std::log(p_occ) + (b_rem - ni) * std::log1p(-p_occ);
         ll0 -= ni * std::lgamma(td + 1.0);
     } else {
         double ml1 = 0.0, lz1 = 0.0;
-        rtp_log_stats(lam1, T, ml1, lz1);
+        rtnb_log_stats_q(q1, phi_pos, T, ml1, lz1);
         const double q_in1 = (lz1 >= 40.0) ? 1.0 : -std::expm1(-lz1);
         if (q_in1 <= 1e-12) return 0.0;
         const double m1 = ni / q_in1;
         if (m1 >= b_rem) return 0.0;
         const double alpha1 = m1 / b_rem;
         ll1 = ni * std::log(std::max(1e-300, alpha1))
-            + si * std::log(std::max(1e-300, lam1))
+            + si * std::log(std::max(1e-300, q1))
             - ni * lz1
             + (b_rem - ni) * std::log1p(-p_occ);
     }
     const double diff = ll1 - ll0;
     return (diff > 0.0) ? std::min(1e6, diff) : 0.0;
+}
+
+inline double dtp_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
+                                     double tail_alpha = 0.01) {
+    return dtnb_occupancy_log_glrt(nz_cnts, b0, 0.0, tail_alpha);
 }
 
 // PCR-duplicate- and repeat-immune bulk k-mer coverage estimator with exact Poisson
@@ -830,6 +1376,7 @@ inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
 
 // Derived theoretical ceiling on per-base DNA substitution error rate (4-letter Jukes-Cantor limit = 3/4).
 static constexpr double MAX_DNA_ERR_RATE = 0.75;
+static constexpr double ANI_Z_95 = 1.6448536269514722;
 static constexpr double MAX_DNA_THETA = 1.3862943611198906; // -log(1 - 3/4) = log(4)
 
 struct AniOoaRaw {
@@ -882,7 +1429,7 @@ inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
                                       uint64_t sum_yy16, uint64_t sum_ye16, uint64_t sum_ee16,
                                       uint64_t n_frags, double dup_factor,
                                       double fallback_n, double fallback_e, double fallback_chains,
-                                      int k_mer, double z = 1.6448536269514722, uint64_t sum_nd = 0) noexcept {
+                                      int k_mer, double z = ANI_Z_95, uint64_t sum_nd = 0) noexcept {
     AniOoaRaw out;
     const double kd = static_cast<double>(k_mer);
     const double dfac = std::max(1.0, dup_factor);
@@ -1067,7 +1614,7 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
     double s_bulk_f = 0.0, lam_f = 0.0, mt_f = 1.0, vt_f = 0.0, pin_f = 1.0;
     double a_full = eval_ani(tot_in_n, tot_in_s, tot_hi_n, static_cast<double>(sk_size),
                              ok_full, s_bulk_f, lam_f, mt_f, vt_f, pin_f);
-    if (ok_full && cmax >= 2U) {
+    if (ok_full) {
         double aj[J];
         double mean_aj = 0.0;
         const double m_loo = static_cast<double>(sk_size) * (static_cast<double>(J - 1) / static_cast<double>(J));
@@ -1114,7 +1661,7 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
 // whenever eps <= 1 - ani_raw_lo and se_theta_lo > 0.
 inline AniDual finalize_ani_dual(const AniOoaRaw& raw, const AniJack& jack,
                                  double eps_eff, double se_theta_lo, double se_theta_hi,
-                                 double z = 1.6448536269514722) noexcept {
+                                 double z = ANI_Z_95) noexcept {
     AniDual out;
     const double eps = std::clamp(eps_eff, 0.0, MAX_DNA_ERR_RATE);
     const double theta = -std::log1p(-eps);
@@ -1176,7 +1723,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                                  uint64_t n_frags, double dup_factor,
                                  double fallback_n, double fallback_e, double fallback_chains,
                                  const uint32_t* sk_hits, const uint8_t* sk_blk, uint32_t sk_size,
-                                 double eps_eff, int k_mer, double z = 1.6448536269514722,
+                                 double eps_eff, int k_mer, double z = ANI_Z_95,
                                  double tail_alpha = 0.01, uint64_t sum_nd = 0,
                                  double alpha_rank = 0.05) {
     AniOoaRaw raw = estimate_ani_ooa_raw(sum_y4, sum_e4, sum_yy16, sum_ye16, sum_ee16,

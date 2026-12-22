@@ -18,7 +18,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y zlib1g-dev pkg-config cmake curl
-          curl -fsSL https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz | tar -xz -C /tmp
+          curl -fsSL https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.3.3.tar.gz -o /tmp/zlib-ng-2.3.3.tar.gz
+          echo "f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1  /tmp/zlib-ng-2.3.3.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/zlib-ng-2.3.3.tar.gz -C /tmp
+          rm -f /tmp/zlib-ng-2.3.3.tar.gz
           cmake -S /tmp/zlib-ng-2.3.3 -B /tmp/zlib-ng-build -DCMAKE_BUILD_TYPE=Release -DZLIB_COMPAT=OFF -DZLIB_ENABLE_TESTS=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/usr/local
           cmake --build /tmp/zlib-ng-build -j"$(nproc)"
           sudo cmake --install /tmp/zlib-ng-build

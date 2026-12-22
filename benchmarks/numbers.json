@@ -1,71 +1,71 @@
 {
-  "version": "0.6.0",
-  "src_tree_sha256": "7036f245392bf9fdde8506cdedb77eb14bdd3efb",
-  "base_v041_commit": "cd7e9c874ab9e1c2d360640aa1b2c23de38bfdcc",
-  "binary_sha256_gcc_zlib": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-  "binary_sha256_gcc_zlibng": "6c81f48e8073f21008b3e596d71455eca1591323e113992063000232b09d9afb",
+  "version": "0.7.0",
+  "src_tree_sha256": "586f4f886809ccd17136da1062b2cc70c8b2a365",
+  "base_v041_commit": "63b7b7dccef200c794f5be37dbc82414c723e2de",
+  "binary_sha256_gcc_zlib": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+  "binary_sha256_gcc_zlibng": "9350c8609e55282f32630a58775c54398f71dc360332c0c5f9c50cabc7c6cdb6",
   "three_toolchain_byte_exact": true,
-  "pytest_summary": "114 passed in 354.66s (0:05:54)",
-  "c3_open_cliffs": 15,
+  "pytest_summary": "127 passed in 523.18s (0:08:43)",
+  "c3_open_cliffs": 20,
   "c3_accepted_levels": 2,
-  "c3_total_swept": 38,
+  "c3_total_swept": 61,
   "c3_literal_census": {
     "python_occurrences": 172,
     "python_distinct": 34,
-    "cpp_occurrences": 6909,
-    "cpp_distinct": 265,
-    "cpp_constexpr": 154
+    "cpp_occurrences": 6330,
+    "cpp_distinct": 273,
+    "cpp_constexpr": 163
   },
   "stream_integrity": {
-    "binary_sha256_new": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "binary_sha256_old": "652876de243402f97b96d911f2dbe075d960a858d14b1a9e3f4fdb8ed1a0a881",
+    "binary_sha256_new": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
     "mmap_vs_stream_byte_identity": {
       "clin_spike_25": {
         "1t": {
           "eq_4tsv": true,
-          "mmap_s": 7.608,
-          "mmap_mb": 1591.07,
-          "stream_s": 10.003,
-          "stream_mb": 599.71
+          "mmap_s": 8.125,
+          "mmap_mb": 1590.64,
+          "stream_s": 10.4,
+          "stream_mb": 596.42
         },
         "16t": {
           "eq_4tsv": true,
-          "mmap_s": 1.79,
-          "mmap_mb": 1618.5,
-          "stream_s": 3.466,
-          "stream_mb": 633.02
+          "mmap_s": 1.903,
+          "mmap_mb": 1626.23,
+          "stream_s": 2.76,
+          "stream_mb": 663.82
         }
       },
       "ont_meta": {
         "1t": {
           "eq_4tsv": true,
-          "mmap_s": 17.992,
-          "mmap_mb": 1714.72,
-          "stream_s": 29.175,
-          "stream_mb": 998.26
+          "mmap_s": 18.974,
+          "mmap_mb": 1719.0,
+          "stream_s": 30.358,
+          "stream_mb": 1031.86
         },
         "16t": {
           "eq_4tsv": true,
-          "mmap_s": 5.609,
-          "mmap_mb": 2006.09,
-          "stream_s": 12.473,
-          "stream_mb": 1654.81
+          "mmap_s": 6.387,
+          "mmap_mb": 2010.32,
+          "stream_s": 10.879,
+          "stream_mb": 1590.86
         }
       },
       "hifi_meta": {
         "1t": {
           "eq_4tsv": true,
-          "mmap_s": 12.486,
-          "mmap_mb": 1696.57,
-          "stream_s": 17.024,
-          "stream_mb": 778.18
+          "mmap_s": 13.007,
+          "mmap_mb": 1698.16,
+          "stream_s": 17.24,
+          "stream_mb": 779.13
         },
         "16t": {
           "eq_4tsv": true,
-          "mmap_s": 3.222,
-          "mmap_mb": 1889.8,
-          "stream_s": 6.521,
-          "stream_mb": 1033.07
+          "mmap_s": 3.326,
+          "mmap_mb": 1895.09,
+          "stream_s": 6.281,
+          "stream_mb": 1044.53
         }
       },
       "all_eq": true
@@ -145,32 +145,13 @@
         }
       }
     ],
-    "rlimit_as_256mib_core305": {
-      "rc": -6,
-      "wall_s": 0.265,
-      "vmhwm_mb": 533.47,
-      "cg_mb": null,
-      "stdout": "",
-      "stderr": "terminate called after throwing an instance of 'std::bad_alloc'\n  what():  std::bad_alloc"
-    },
-    "enospc_rlimit_fsize": {
-      "rc": 0,
-      "clean_no_signal": false,
-      "leftover_tsv": [
-        "species.tsv",
-        "strains.tsv",
-        "taxonomy.tsv",
-        "amr.tsv"
-      ],
-      "err_tail": ""
-    },
     "static_bitflip_matrix": {
       "refused": 232,
       "total": 232
     }
   },
-  "enospc_and_as256": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+  "enospc_forced_spill_and_as256": {
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "enospc_forced_spill_efbig": {
       "rc": 2,
       "leftover_tsvs": [],
@@ -188,19 +169,28 @@
       "err_tail": "error: mmap slice failed (off=5626624, len=536870912)"
     }
   },
-  "sealed_v040_slot1_aggregate": {
+  "sealed_v060_slot2_aggregate": {
     "method": "littoral",
-    "version": "0.4.0",
-    "sealed_slot": "1/8",
+    "version": "0.6.0",
+    "sealed_slot": "2/8",
+    "remaining_slots_after_promotion": "6/8 overall (2/4 per suite)",
     "tier": "sealed_aggregate_summary_only",
-    "evaluated_utc": "2026-12-21T07:59:54Z",
+    "evaluated_utc": "2026-12-22T01:19:57Z",
     "provenance": {
-      "pypi_sdist_sha256": "cad673604ede8d33a7a6a06042eed809aa704333f94441f08c0923c04e15d845",
-      "src_git_tree_sha": "fbf5f0b6c609d2b66d2b1c71d9c50629e0d5cdc7",
-      "cli_version": "littoral 0.4.0"
+      "pypi_sdist_sha256": "5298f225be18798f0a3256c04d66fb34d537f10eb04b16f9a7304b7722374fc8",
+      "src_git_tree_sha": "7036f245392bf9fdde8506cdedb77eb14bdd3efb",
+      "commit_sha": "63b7b7dccef200c794f5be37dbc82414c723e2de",
+      "cli_version": "littoral 0.6.0",
+      "binary_elf_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+      "gzip_backend": "zlib",
+      "zng_symbols_count": 0,
+      "cpu_model_reported": "unknown",
+      "frozen_indexes_reused_zero_rebuild": true,
+      "index_format_note": "All scored sealed runs evaluated the v0.6.0 profiler against Format v2 indexes (reused pre-0.3.2 shared frozen indexes and the strain index built with v0.4.0); Format v3 index building was not exercised on scored runs.",
+      "bootstrap_method": "10,000-resample paired percentile bootstrap (numpy default_rng with private per-row CSPRNG seed, linear quantile)"
     },
-    "confidentiality_notice": "Aggregate metrics and generic failure classes ONLY. Contains zero sealed accessions, dataset IDs, filenames, URLs, organisms, tissues, sequencing platforms, or per-dataset rows.",
-    "privacy_hardening_note": "All bootstrap estimates and CIs are rounded to 4 decimals; raw +/=/- exact zero-delta counts are omitted; median_delta is omitted on all odd-n rows and all rows with <=5 non-zero deltas; paired se_boot_mean is omitted on all rows; bootstrap CIs are omitted on all n<=4 rows (AMR); exact v0.3.0 denominators are preserved with no n-1 subset means emitted.",
+    "confidentiality_notice": "Aggregate metrics and generic failure classes ONLY. Contains zero sealed accessions, dataset IDs, filenames, URLs, runner script names, organisms, tissues, sequencing platforms, or per-dataset rows.",
+    "privacy_hardening_note": "Multi-slot [Slot 0, Slot 1, Slot 2] anti-differencing hardening: all floats rounded to <=4 decimals; median_delta, se_boot_mean, and raw +/=/- exact zero-delta counts omitted on all sealed rows; numeric bootstrap CIs and version-delta W/T/L omitted where required under uniform privacy policy (non-signaling omission notes); private per-row CSPRNG bootstrap seeds decoupled from open-tier seeds; exact Slot-0/Slot-1 denominators preserved with zero n-1 subset means.",
     "n_sealed_suites": 6,
     "dataset_accounting": {
       "total_registered": 25,
@@ -214,112 +204,122 @@
     "disjointness_status": "Verified 0 run-accession overlap across all 20 sealed vs 86 open+null+dev accessions; 1 BioSample and 5 parent studies are shared with the open tier (sensitivity check dropping the single shared-BioSample replicate leaves direction and conclusions vs Sylph and Kraken2 unchanged; n-1 mean omitted to prevent algebraic differencing).",
     "scoring_scope_note": "Paired taxonomic aggregate mixes species F1 (7 datasets) and 100%-complete family F1 (3 datasets lacking species truth, matching open-tier protocol); Kraken2 drops background taxid uniformly (matching open-tier protocol); Sourmash and KMCP were not run on sealed.",
     "paired_taxonomic_profiling_aggregate": {
-      "sealed_tax_littoral_040_2500_vs_littoral_030_2500_matched_db": {
-        "comparison_scope": "matched 2,506-genome DB (v0.4.0 vs v0.3.0 baseline)",
+      "sealed_tax_littoral_060_2500_vs_littoral_040_2500_matched_db": {
+        "comparison_scope": "matched 2,506-genome DB (v0.6.0 vs v0.4.0 Slot 1)",
         "n_paired": 10,
+        "mean_littoral": 0.5226,
+        "mean_comparator": 0.5226,
+        "mean_delta": 0.0,
+        "direction": "unchanged",
+        "privacy_omission_note": "omitted (privacy)"
+      },
+      "sealed_tax_littoral_060_2500_vs_littoral_030_2500_matched_db": {
+        "comparison_scope": "matched 2,506-genome DB (v0.6.0 vs v0.3.0 Slot 0)",
+        "n_paired": 10,
+        "mean_littoral": 0.5226,
+        "mean_comparator": 0.4759,
+        "mean_delta": 0.0467,
         "tie_tol": 0.01,
         "wins": 3,
         "ties": 4,
         "losses": 3,
-        "mean_littoral": 0.5226,
-        "mean_comparator": 0.4759,
-        "mean_delta": 0.0467,
-        "median_delta": 0.0,
         "bootstrap_95ci_delta": [
-          -0.0171,
-          0.1262
+          -0.0178,
+          0.1253
         ]
       },
-      "sealed_tax_littoral_040_2500_vs_sylph_2500_matched_db": {
+      "sealed_tax_littoral_060_2500_vs_sylph_2500_matched_db": {
         "comparison_scope": "matched 2,506-genome DB",
         "n_paired": 10,
+        "mean_littoral": 0.5226,
+        "mean_comparator": 0.4878,
+        "mean_delta": 0.0349,
         "tie_tol": 0.01,
         "wins": 3,
         "ties": 6,
         "losses": 1,
-        "mean_littoral": 0.5226,
-        "mean_comparator": 0.4878,
-        "mean_delta": 0.0349,
-        "bootstrap_95ci_delta": [
-          -0.0067,
-          0.1035
-        ]
+        "ci_95_status": "spans_zero",
+        "privacy_omission_note": "omitted (privacy)"
       },
-      "sealed_tax_littoral_040_2500_vs_kraken2_c01_matched_db": {
+      "sealed_tax_littoral_060_2500_vs_kraken2_c01_matched_db": {
         "comparison_scope": "matched 2,506-genome DB (host taxid excluded)",
         "n_paired": 10,
+        "mean_littoral": 0.5226,
+        "mean_comparator": 0.3657,
+        "mean_delta": 0.157,
         "tie_tol": 0.01,
         "wins": 7,
         "ties": 1,
         "losses": 2,
-        "mean_littoral": 0.5226,
-        "mean_comparator": 0.3657,
-        "mean_delta": 0.157,
-        "median_delta": 0.1327,
         "bootstrap_95ci_delta": [
-          0.0286,
-          0.3063
+          0.0272,
+          0.3089
         ]
       },
-      "sealed_tax_littoral_040_8500_vs_littoral_030_8500_matched_db": {
-        "comparison_scope": "matched 8,522-genome DB (v0.4.0 mmap/stream vs v0.3.0 baseline; mmap and stream byte-identical 7/7)",
+      "sealed_tax_littoral_060_8500_vs_littoral_040_8500_matched_db": {
+        "comparison_scope": "matched 8,522-genome DB (v0.6.0 mmap/stream vs v0.4.0 Slot 1; mmap and stream byte-identical 7/7)",
         "n_paired": 7,
+        "mean_littoral": 0.5743,
+        "mean_comparator": 0.5722,
+        "mean_delta": 0.0021,
+        "direction": "higher",
+        "privacy_omission_note": "omitted (privacy)"
+      },
+      "sealed_tax_littoral_060_8500_vs_littoral_030_8500_matched_db": {
+        "comparison_scope": "matched 8,522-genome DB (v0.6.0 mmap/stream vs v0.3.0 Slot 0)",
+        "n_paired": 7,
+        "mean_littoral": 0.5743,
+        "mean_comparator": 0.561,
+        "mean_delta": 0.0133,
         "tie_tol": 0.01,
         "wins": 2,
-        "ties": 2,
-        "losses": 3,
-        "mean_littoral": 0.5722,
-        "mean_comparator": 0.561,
-        "mean_delta": 0.0112,
+        "ties": 3,
+        "losses": 2,
         "bootstrap_95ci_delta": [
-          -0.0546,
-          0.0902
+          -0.0511,
+          0.0894
         ]
       },
-      "sealed_tax_littoral_040_8500_vs_sylph_8500_matched_db": {
-        "comparison_scope": "matched 8,522-genome DB (lead driven primarily by a subset of error-prone communities; CI spans zero)",
+      "sealed_tax_littoral_060_8500_vs_sylph_8500_matched_db": {
+        "comparison_scope": "matched 8,522-genome DB (95% bootstrap CI lower bound sits at ~0.000 / straddles zero across seeds; exact 2.5th quantile is -0.0002)",
         "n_paired": 7,
+        "mean_littoral": 0.5743,
+        "mean_comparator": 0.5025,
+        "mean_delta": 0.0718,
         "tie_tol": 0.01,
         "wins": 4,
         "ties": 2,
         "losses": 1,
-        "mean_littoral": 0.5722,
-        "mean_comparator": 0.5025,
-        "mean_delta": 0.0697,
         "bootstrap_95ci_delta": [
-          -0.0055,
-          0.1864
+          -0.0002,
+          0.1879
         ]
       },
-      "sealed_tax_littoral_040_8500_vs_metaphlan4_cross_db": {
+      "sealed_tax_littoral_060_8500_vs_metaphlan4_cross_db": {
         "comparison_scope": "cross-DB (taxonomy vintage)",
         "n_paired": 5,
+        "mean_littoral": 0.5878,
+        "mean_comparator": 0.7338,
+        "mean_delta": -0.146,
         "tie_tol": 0.01,
         "wins": 0,
         "ties": 0,
         "losses": 5,
-        "mean_littoral": 0.5848,
-        "mean_comparator": 0.7338,
-        "mean_delta": -0.149,
-        "bootstrap_95ci_delta": [
-          -0.2229,
-          -0.0751
-        ]
+        "ci_95_status": "excludes_zero",
+        "privacy_omission_note": "omitted (privacy)"
       },
-      "sealed_tax_littoral_040_8500_vs_motus3_cross_db": {
+      "sealed_tax_littoral_060_8500_vs_motus3_cross_db": {
         "comparison_scope": "cross-DB (taxonomy vintage)",
         "n_paired": 5,
+        "mean_littoral": 0.5878,
+        "mean_comparator": 0.6681,
+        "mean_delta": -0.0803,
         "tie_tol": 0.01,
         "wins": 0,
         "ties": 1,
         "losses": 4,
-        "mean_littoral": 0.5848,
-        "mean_comparator": 0.6681,
-        "mean_delta": -0.0832,
-        "bootstrap_95ci_delta": [
-          -0.1594,
-          -0.0283
-        ]
+        "ci_95_status": "excludes_zero",
+        "privacy_omission_note": "omitted (privacy)"
       }
     },
     "large_db_index_mode_stream_secondary_column": {
@@ -328,60 +328,99 @@
       "n_reclassified_controls": 3,
       "byte_identical_vs_mmap_all_tsvs": "10/10",
       "scored_communities_mmap_peak_rss_gib_range": [
-        45.87,
-        48.94
+        45.73,
+        48.8
       ],
       "scored_communities_stream_peak_rss_gib_range": [
+        1.1,
+        1.79
+      ],
+      "v040_scored_communities_stream_peak_rss_gib_range": [
         1.34,
         5.71
       ],
-      "all_10_8500_runs_stream_peak_rss_gib_max": 14.37,
-      "rss_measurement_method": "fork-after-exec C launcher wait4(child) on matched Linux Volume backing"
+      "all_10_8500_runs_stream_peak_rss_gib_max": 1.79,
+      "v040_all_10_8500_runs_stream_peak_rss_gib_max": 14.37,
+      "index_st_dev_all_pairs": [
+        54
+      ],
+      "rss_measurement_method": "fork-after-exec C launcher wait4(child) on matched Linux Volume backing (st_dev=54)"
     },
     "amr_aggregate": {
       "n_isolates": 4,
-      "privacy_note": "Bootstrap CIs and version-delta tie counts are omitted across n=4 sealed AMR rows to prevent cross-version small-n algebraic inversion.",
-      "plus_family_f1_vs_littoral_030": {
+      "privacy_note": "Numeric bootstrap CIs, median_delta, se_boot_mean, and version-delta W/T/L counts are omitted across all n=4 sealed AMR rows under uniform multi-slot privacy policy.",
+      "plus_family_f1_vs_littoral_040": {
+        "comparison_scope": "AMR family F1 (v0.6.0 vs v0.4.0)",
         "n_paired": 4,
-        "mean_littoral": 0.7773,
+        "mean_littoral": 0.786,
+        "mean_comparator": 0.7773,
+        "mean_delta": 0.0087,
+        "direction": "higher",
+        "privacy_omission_note": "omitted (privacy)"
+      },
+      "plus_family_f1_vs_littoral_030": {
+        "comparison_scope": "AMR family F1 (v0.6.0 vs v0.3.0)",
+        "n_paired": 4,
+        "mean_littoral": 0.786,
         "mean_comparator": 0.7838,
-        "mean_delta": -0.0065,
-        "direction": "lower"
+        "mean_delta": 0.0022,
+        "direction": "higher",
+        "privacy_omission_note": "omitted (privacy)"
       },
       "plus_family_f1_vs_kma": {
+        "comparison_scope": "AMR family F1 (v0.6.0 vs KMA)",
         "n_paired": 4,
+        "mean_littoral": 0.786,
+        "mean_comparator": 0.7973,
+        "mean_delta": -0.0113,
         "tie_tol": 0.01,
         "wins": 0,
         "ties": 2,
         "losses": 2,
-        "mean_littoral": 0.7773,
-        "mean_comparator": 0.7973,
-        "mean_delta": -0.02
+        "ci_95_status": "spans_zero",
+        "privacy_omission_note": "omitted (privacy)"
+      },
+      "plus_exact_f1_vs_littoral_040": {
+        "comparison_scope": "AMR exact-allele F1 (v0.6.0 vs v0.4.0)",
+        "n_paired": 4,
+        "mean_littoral": 0.7348,
+        "mean_comparator": 0.677,
+        "mean_delta": 0.0579,
+        "direction": "higher",
+        "privacy_omission_note": "omitted (privacy)"
       },
       "plus_exact_f1_vs_littoral_030": {
+        "comparison_scope": "AMR exact-allele F1 (v0.6.0 vs v0.3.0)",
         "n_paired": 4,
-        "mean_littoral": 0.677,
+        "mean_littoral": 0.7348,
         "mean_comparator": 0.6538,
-        "mean_delta": 0.0232,
-        "direction": "higher"
+        "mean_delta": 0.0811,
+        "direction": "higher",
+        "privacy_omission_note": "omitted (privacy)"
       },
       "plus_exact_f1_vs_kma": {
+        "comparison_scope": "AMR exact-allele F1 (v0.6.0 vs KMA)",
         "n_paired": 4,
-        "tie_tol": 0.01,
-        "wins": 2,
-        "ties": 0,
-        "losses": 2,
-        "mean_littoral": 0.677,
+        "mean_littoral": 0.7348,
         "mean_comparator": 0.6705,
-        "mean_delta": 0.0065
+        "mean_delta": 0.0644,
+        "tie_tol": 0.01,
+        "wins": 4,
+        "ties": 0,
+        "losses": 0,
+        "ci_95_status": "excludes_zero",
+        "privacy_omission_note": "omitted (privacy)"
       },
       "resfinder_core_amr_mean_family_f1": 0.7564
     },
     "strain_mixture_aggregate": {
       "n_datasets": 1,
+      "index_format_note": "Evaluated with the v0.6.0 profiler against the Format v2 strain index built with v0.4.0; Format v3 index building was not exercised on scored runs.",
+      "littoral_060_within_species_f1": 1.0,
       "littoral_040_within_species_f1": 0.6667,
       "littoral_030_within_species_f1": 0.6667,
       "sylph_within_species_f1": 0.6667,
+      "littoral_060_within_species_l1": 0.1131,
       "littoral_040_within_species_l1": 0.4,
       "littoral_030_within_species_l1": 0.4,
       "sylph_within_species_l1": 0.4
@@ -390,9 +429,11 @@
       "n_datasets": 1,
       "unspiked_control_false_calls": 0,
       "unspiked_control_background_depletion_pct": 99.6144,
+      "littoral_060_hits": "2/2",
+      "littoral_060_nonbg_fp": 0,
+      "littoral_060_wall_s": 12.4,
       "littoral_040_hits": "2/2",
       "littoral_040_nonbg_fp": 1,
-      "littoral_040_wall_s": 11.32,
       "littoral_030_hits": "2/2",
       "littoral_030_nonbg_fp": 0,
       "sylph_hits": "2/2",
@@ -403,11 +444,17 @@
     "reclassified_control_rejection_aggregate": {
       "n_reclassified_controls": 3,
       "note": "Three targeted-gene runs were mis-registered as shotgun on our side (archive tags were accurate) and reclassified as rejection controls (never dropped; logged in prereg.amendments.log with exact effect on Kraken2 aggregate).",
+      "littoral_060_2500_zero_call_runs": "2/3",
+      "littoral_060_8500_zero_call_runs": "2/3",
       "littoral_040_2500_zero_call_runs": "2/3",
       "littoral_040_8500_zero_call_runs": "1/3",
       "littoral_030_2500_zero_call_runs": "2/3",
       "sylph_zero_call_runs": "3/3",
       "kraken2_c01_zero_call_runs": "0/3"
+    },
+    "unscored_complex_clinical_call_volume_aggregate": {
+      "n_clinical_runs": 6,
+      "summary": "Unscored complex clinical call volume remained essentially flat vs v0.4.0 across n=6 runs (the two highest-volume runs stayed at ~70-80 called species with ~40% under 50 estimated reads, vs >100 in v0.3.0 and <10 for Sylph; bounded wording to prevent per-run disclosure)."
     },
     "em_convergence_and_diagnostics_aggregate": {
       "primary_runs_checked": 36,
@@ -416,21 +463,35 @@
       "stream_runs_checked": 10,
       "stream_runs_converged": 10,
       "total_non_converged_rate_pct": 0.0,
+      "v040_baseline_non_converged_rate_pct": 0.0,
       "v030_baseline_non_converged_rate_pct": 48.6,
       "cap_hits": 0,
       "low_ani_lt0p90_calls_primary": 0,
       "low_ani_lt0p90_calls_stream": 0,
+      "v040_baseline_low_ani_lt0p90_calls": 0,
       "v030_baseline_low_ani_lt0p90_calls": 6,
       "nan_count": 0,
-      "inf_count": 0
+      "inf_count": 0,
+      "pre_032_index_warning_runs_primary": "35/36 (frozen pre-0.3.2 Format v2 indexes; the v0.4.0-built Format v2 strain index emitted 0 warnings)",
+      "pre_032_index_warning_runs_stream": "10/10"
     },
     "runtime_and_same_container_anchors": {
-      "denominator_note": "Matched n=5 cross-DB communities, identical denominator to v0.3.0 large_db_community_slowdown_vs_sylph_range.",
+      "denominator_note": "Matched n=5 cross-DB communities, identical denominator to v0.3.0 and v0.4.0 large_db_community_slowdown_vs_sylph_range.",
+      "gzip_backend_compiled": "zlib",
+      "gzip_backend_note": "Debian 12 slim provides stock zlib1g-dev (no libzlib-ng-dev package), so both v0.6.0 and v0.4.0 linked stock libz.so.1 (zng_symbols_count=0); zlib-ng decompression acceleration was therefore inactive in this container. Because both versions used the same stock zlib, zlib linkage does not explain v0.6.0 running slower than v0.4.0.",
       "large_db_community_mmap_ratio_vs_sylph_range_n5_cross_host": [
+        2.39,
+        8.03
+      ],
+      "large_db_community_stream_ratio_vs_sylph_range_n5_cross_host": [
+        3.1,
+        8.65
+      ],
+      "v040_baseline_mmap_ratio_vs_sylph_range_n5_cross_host": [
         3.12,
         7.14
       ],
-      "large_db_community_stream_ratio_vs_sylph_range_n5_cross_host": [
+      "v040_baseline_stream_ratio_vs_sylph_range_n5_cross_host": [
         4.5,
         8.16
       ],
@@ -438,118 +499,547 @@
         9.61,
         45.01
       ],
-      "same_container_v030_vs_v040_anchor_summary": ">2.5x wall-clock speedup on two sampled 8,522-genome communities and >20x speedup on a previously non-convergent 2,506-genome clinical run (bounded figures to prevent per-dataset timing disclosure).",
-      "timing_host_caveat": "Sylph baseline timings are carried from the v0.3.0 16-vCPU Linux workspace run; v0.4.0 ran on 16-vCPU Linux Functions. Same-container v0.3.0 anchors ran inside the exact same container image and worker immediately after v0.4.0 (warm cache for v0.3.0, making speedups conservative)."
+      "same_container_v040_vs_v060_anchor_summary": "On the sealed anchors only (both versions linking stock zlib), same-container v0.4.0 runs show v0.6.0 running ~1.2x-1.6x slower in process wall-clock across two sampled 8,522-genome communities (both mmap and stream) and a sampled 2,506-genome clinical run, while stream peak RSS dropped on every sampled anchor (bounded wording to prevent per-dataset timing disclosure). The slowdown likely reflects v0.6.0 profiler/streaming changes (including stream re-inflation) plus warm-cache anchor order (v0.4.0 ran immediately after v0.6.0; OS page-cache state not recorded).",
+      "timing_host_caveat": "Sylph baseline timings are carried from the v0.3.0 16-vCPU Linux workspace run; v0.6.0 ran on 16-vCPU Linux Functions. Same-container v0.4.0 anchors ran inside the exact same container image and worker immediately after v0.6.0 (warm page cache for v0.4.0; page-cache state not recorded)."
     },
-    "v030_failure_targets_resolution_status": [
-      "RESOLVED \u2014 Low-ANI (<0.90) species-call bug: 0 calls across all 36 primary + 10 stream sealed runs (down from 6 calls across 3/36 sealed runs in v0.3.0).",
-      "RESOLVED \u2014 EM non-convergence: 100% convergence (36/36 primary [35/35 excluding unspiked host control] + 10/10 stream, 0 cap hits) vs 48.6% non-converged (17/35) in v0.3.0; matched n=5 large-DB query slowdown vs Sylph dropped from 9.61x-45.01x to 3.12x-7.14x (mmap) / 4.50x-8.16x (stream) (cross-host vs v0.3.0 Sylph workspace), with same-container v0.3.0 anchors confirming >2.5x speedup on two sampled 8,522-genome communities and >20x on a previously non-convergent clinical run.",
-      "RESOLVED \u2014 Error-rate estimator collapse on noisy synthetic error-prone community: recovered from 0.000 species F1 collapse in v0.3.0 to non-zero species and family recovery on both 2,506 and 8,522 indexes, flipping 2,506 from trailing to leading Sylph and widening the existing 8,522 lead over Sylph (both matched-DB CIs vs Sylph still span zero).",
-      "RESOLVED \u2014 Large-DB RAM footprint: --index-mode stream matches mmap byte-for-byte on 10/10 8,522-genome runs while reducing peak RSS on the 7 scored communities from 45.87-48.94 GiB to 1.34-5.71 GiB (max across all 10 8,522 runs: 14.37 GiB).",
-      "PARTIALLY REDUCED \u2014 Low-depth species call inflation on two unscored complex clinical runs fell by roughly one third (both now ~70-80 called species with ~40% under 50 estimated reads, down from >100 and >55% in v0.3.0), though still elevated vs <10 for Sylph.",
-      "IMPROVED (PARTIAL) \u2014 Read-level AMR exact-allele F1 rose from 0.6538 to 0.6770 across n=4 isolates (now matching/edging KMA 0.6705 at 2W/0T/2L), while family F1 nudged slightly down from 0.7838 to 0.7773 (vs KMA 0.7973, 0W/2T/2L).",
-      "IMPROVED (PARTIAL) \u2014 Low-depth log-abundance error-prone reference community sensitivity improved substantially over v0.3.0, though recall on ultra-low-abundance tail species remains limited.",
-      "UNCHANGED \u2014 Imbalanced closely related 2-strain mixture ties v0.3.0 and Sylph at within-species F1=0.6667 (L1=0.4000).",
-      "UNCHANGED / MINOR REGRESSION TO WATCH \u2014 High-background 99.9% spike still recovers 2/2 targets with 0 unspiked background calls (99.6144% depletion), but gained 1 closely related sister-species FP (nonbg_fp 0 -> 1); targeted-gene rejection remains 2/3 zero-call on 2,506 (1/3 on 8,522 vs 2/3 in v0.3.0).",
-      "TRADE-OFF TO WATCH \u2014 Modest precision/recall trade-offs on several communities partially offset the major gains on error-prone datasets (8,522 v0.4.0 vs v0.3.0 is 2W/2T/3L, mean delta +0.0112; 2,506 v0.4.0 vs v0.3.0 is 3W/4T/3L, mean delta +0.0467; both 95% CIs span zero)."
+    "policy_3_2_generalization_check": {
+      "verdict": "PASS_NO_STRIKE",
+      "summary": "The two largest v0.6.0 algorithmic gains generalized cleanly in both direction and magnitude from open to sealed (AMR exact-allele F1 +0.0501 open vs +0.0579 sealed; 8,522-genome stream peak RSS 10.68 -> 1.22 GiB on the dense open mock vs 14.37 -> 1.79 GiB sealed max across 10 runs). No open-minus-sealed gap exceeds +2 SE; the small open 8,522 drop (-0.0042) did not appear on sealed (+0.0021), and open 2,506 (+0.0079, driven by one mock) stayed flat on sealed (+0.0000).",
+      "open_vs_sealed_deltas_v060_minus_v040": {
+        "amr_exact_f1_open_n4": 0.0501,
+        "amr_exact_f1_sealed_n4": 0.0579,
+        "amr_family_f1_open_n4": 0.0014,
+        "amr_family_f1_sealed_n4": 0.0087,
+        "tax_2506_open_n16": 0.0079,
+        "tax_2506_sealed_n10": 0.0,
+        "tax_8522_open_n12": -0.0042,
+        "tax_8522_sealed_n7": 0.0021
+      }
+    },
+    "v040_to_v060_target_resolution_status": [
+      "BREAKTHROUGH \u2014 Sealed read-level AMR exact-allele F1 jumped from 0.6770 (v0.4.0) to 0.7348 (v0.6.0, +0.0579; +0.0811 vs v0.3.0), beating KMA (0.6705) on all 4/4 sealed isolates (4W/0T/0L, +0.0644); family F1 also improved from 0.7773 to 0.7860 (vs KMA 0.7973, 0W/2T/2L).",
+      "BREAKTHROUGH \u2014 Imbalanced closely related 2-strain mixture jumped from F1=0.6667 / L1=0.4000 (v0.3.0, v0.4.0, Sylph) to perfect within-species F1=1.0000 and L1=0.1131 (3.5x lower L1 abundance error), evaluated with the v0.6.0 profiler on the Format v2 strain index built with v0.4.0.",
+      "RESOLVED \u2014 Large-DB streaming peak RAM (KeySpool): --index-mode stream stayed 10/10 byte-identical to mmap on the 48.8 GB 8,522-genome index while cutting scored-community peak RSS from 1.34-5.71 GiB (v0.4.0) to 1.10-1.79 GiB (vs 45.73-48.80 GiB mmap) and slashing the all-10 worst-case peak RSS 8.0x from 14.37 GiB to 1.79 GiB.",
+      "RESOLVED \u2014 High-background 99.9% spike non-background FP fixed back to 0 (nonbg_fp 1 -> 0, 2/2 hits, 0 unspiked control calls at 99.6144% depletion).",
+      "RESOLVED \u2014 Reclassified targeted-gene rejection control regression on 8,522 DB fixed from 1/3 (v0.4.0) back to 2/3 zero-call (2,506 stays 2/3; Sylph 3/3, Kraken2 0/3).",
+      "HELD / SLIGHTLY IMPROVED (SEALED) \u2014 Matched-DB taxonomic profiling held 0.5226 on 2,506 DB (n=10, +0.0349 vs Sylph, +0.1570 vs Kraken2) and nudged up from 0.5722 to 0.5743 on 8,522 DB (n=7, +0.0718 vs Sylph, 4W/2T/1L, CI straddling zero with exact 2.5th quantile -0.0002); cross-DB taxonomy-vintage gaps vs MetaPhlAn4 (-0.1460, 0W/0T/5L) and mOTUs3 (-0.0803, 0W/1T/4L) remain.",
+      "MINOR OPEN REGRESSION TO WATCH \u2014 Open-tier 8,522 DB (n=12) dipped from 0.7557 (v0.4.0) to 0.7515 (v0.6.0, -0.0042, 0W/10T/2L, 95% CI [-0.0095, -0.0002] excluding zero; all 4 communities that changed moved downward, and open 8,522 W/T/L vs Sylph shifted from 4W/4T/4L to 2W/5T/5L while maintaining a +0.0484 mean lead).",
+      "HELD \u2014 100% EM convergence (36/36 primary [35/35 excluding unspiked control] + 10/10 stream, 0 cap hits, 0 NaN/Inf) and 0 low-ANI (<0.90) species calls across all 46 sealed runs.",
+      "HONEST WALL-CLOCK REGRESSION TO WATCH \u2014 On sealed same-container anchors (both versions linking stock libz.so.1; zlib-ng unavailable in Debian 12 slim), v0.6.0 ran ~1.2x-1.6x slower in wall-clock than v0.4.0 across sampled 8,522 and 2,506 runs (open cami2_strain_lr_s0 mmap reached 1.73x; matched n=5 cross-host slowdown vs Sylph: 2.39x-8.03x mmap / 3.10x-8.65x stream vs v0.4.0 3.12x-7.14x / 4.50x-8.16x). Because both versions used identical stock zlib, this slowdown likely reflects v0.6.0 profiler/streaming changes (including stream re-inflation) plus the warm-cache execution order for v0.4.0 anchors.",
+      "UNCHANGED \u2014 Unscored complex clinical low-depth call volume remained flat vs v0.4.0 (~70-80 called species on the two highest-volume runs, ~40% under 50 estimated reads, vs <10 for Sylph)."
     ]
   },
+  "v070_v3qd_and_pargz_8500": {
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256_new_zng": "ed141cced24f988b5f58ebad534466f8d5080ed2cc6557969699cf1995c09918",
+    "binary_sha256_old_zng": "e061feff100087b8bdc6f51cfb12394b7ea605cf17e9cc757d3775e3a7a95dcb",
+    "st_dev_qd": 19,
+    "st_dev_sd": 19,
+    "v3_qd_d6331_hifi": {
+      "v070_zlib_mmap": {
+        "wall_s": 207.11,
+        "vmhwm_mb": 24988.07,
+        "vmhwm_gib": 24.4024,
+        "n_species": 14,
+        "em_converged": true,
+        "h4": [
+          "5e7c77fab01bda17206cf5703abef576bb0d939b0de5048b3776826b4f2d6ca9",
+          "647a399f45d60514ebcd79f86c6d5bd5c6a4ea9f5b96b3e1441b55539927ada5",
+          "5a0c8f5a9c9bd1ca529f62847325e2518f4d0ceafd96da3295ddcd1587a34b10",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "v070_zlib_stream": {
+        "wall_s": 456.724,
+        "vmhwm_mb": 1724.84,
+        "vmhwm_gib": 1.6844,
+        "n_species": 14,
+        "em_converged": true,
+        "h4": [
+          "5e7c77fab01bda17206cf5703abef576bb0d939b0de5048b3776826b4f2d6ca9",
+          "647a399f45d60514ebcd79f86c6d5bd5c6a4ea9f5b96b3e1441b55539927ada5",
+          "5a0c8f5a9c9bd1ca529f62847325e2518f4d0ceafd96da3295ddcd1587a34b10",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "v070_zng_stream": {
+        "wall_s": 398.751,
+        "vmhwm_mb": 1749.54,
+        "vmhwm_gib": 1.7085,
+        "n_species": 14,
+        "em_converged": true,
+        "h4": [
+          "5e7c77fab01bda17206cf5703abef576bb0d939b0de5048b3776826b4f2d6ca9",
+          "647a399f45d60514ebcd79f86c6d5bd5c6a4ea9f5b96b3e1441b55539927ada5",
+          "5a0c8f5a9c9bd1ca529f62847325e2518f4d0ceafd96da3295ddcd1587a34b10",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "cmp_s_mmap_vs_stream": true
+    },
+    "marine_sr_s0_pargz": {
+      "v060_zlib_stream": {
+        "wall_s": 211.09,
+        "vmhwm_mb": 1319.15,
+        "vmhwm_gib": 1.2882,
+        "n_species": 224,
+        "em_converged": true,
+        "h4": [
+          "23d99904111563c4692ec7e1735b23292575f57391d99e5e4135b4955f34f38c",
+          "3a424e1f7eeb083b31106b9388dbd0cdd8e3bb8f11133459b882021ec7137a04",
+          "fc6829f0d1cbf37125721708436957bdfbdcc742e8e77dc0d5f5de545e7936e7",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "v070_zlib_stream": {
+        "wall_s": 160.776,
+        "vmhwm_mb": 1483.43,
+        "vmhwm_gib": 1.4487,
+        "n_species": 224,
+        "em_converged": true,
+        "h4": [
+          "f2947551eb12239b757bd4ee12a84e8d393016d87a50b0ba3d95f94116e165ee",
+          "2cba8466efeebdad984abed296c2ded013fad34c649bc1fe27d8b4672f707507",
+          "d0c6cff89c5af3206b15bbe8f1ed9acb052e13ec924b362558647ff090db3b7f",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "v060_zng_stream": {
+        "wall_s": 184.035,
+        "vmhwm_mb": 1345.19,
+        "vmhwm_gib": 1.3137,
+        "n_species": 224,
+        "em_converged": true,
+        "h4": [
+          "23d99904111563c4692ec7e1735b23292575f57391d99e5e4135b4955f34f38c",
+          "3a424e1f7eeb083b31106b9388dbd0cdd8e3bb8f11133459b882021ec7137a04",
+          "fc6829f0d1cbf37125721708436957bdfbdcc742e8e77dc0d5f5de545e7936e7",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "v070_zng_stream": {
+        "wall_s": 161.195,
+        "vmhwm_mb": 1496.59,
+        "vmhwm_gib": 1.4615,
+        "n_species": 224,
+        "em_converged": true,
+        "h4": [
+          "f2947551eb12239b757bd4ee12a84e8d393016d87a50b0ba3d95f94116e165ee",
+          "2cba8466efeebdad984abed296c2ded013fad34c649bc1fe27d8b4672f707507",
+          "d0c6cff89c5af3206b15bbe8f1ed9acb052e13ec924b362558647ff090db3b7f",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "cmp_s_all4": false
+    },
+    "v3_qd_rrna_stream": {
+      "mmap": {
+        "wall_s": 2.144,
+        "vmhwm_mb": 2226.03,
+        "vmhwm_gib": 2.1739,
+        "n_species": 0,
+        "em_converged": true,
+        "h4": [
+          "83cca28327eadc06d956e532f4c93ee44719353c2fcdbaf6f30a09b6d327b6dc",
+          "a06eead3bc05fc30b888b87c158065e9ef3de3928c31b368f8a6bf9384356677",
+          "daf3b378b3bd4e8eda13f9c6d94656ca54327cfd7eae9af0e63789c51d3ca824",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "stream": {
+        "wall_s": 1.707,
+        "vmhwm_mb": 692.21,
+        "vmhwm_gib": 0.676,
+        "n_species": 0,
+        "em_converged": true,
+        "h4": [
+          "83cca28327eadc06d956e532f4c93ee44719353c2fcdbaf6f30a09b6d327b6dc",
+          "a06eead3bc05fc30b888b87c158065e9ef3de3928c31b368f8a6bf9384356677",
+          "daf3b378b3bd4e8eda13f9c6d94656ca54327cfd7eae9af0e63789c51d3ca824",
+          "ca3672804895a91e93ba28195b129f8dd626410ff1fd0f833c34a9bfa6f5ad21"
+        ]
+      },
+      "eq": true
+    }
+  },
+  "figure_inputs_v070": {
+    "note": "Values drawn in the two benchmark plates that are not recorded elsewhere in this file. Each group names its source record and that record's SHA-256.",
+    "open_mock_species_f1": {
+      "n_reference_genomes": 2506,
+      "per_dataset": {
+        "atcc_msa1003_hifi": {
+          "littoral_0.5.0": 0.7778,
+          "littoral_0.6.0": 0.7778,
+          "sylph": 0.833333,
+          "sourmash": null,
+          "kraken2_conf0.1": 0.47619
+        },
+        "zymo_d6331_ilmn": {
+          "littoral_0.5.0": 0.8,
+          "littoral_0.6.0": 0.8,
+          "sylph": 0.8,
+          "sourmash": 0.823529,
+          "kraken2_conf0.1": 0.181818
+        },
+        "zymo_d6331_hifi": {
+          "littoral_0.5.0": 0.8387,
+          "littoral_0.6.0": 0.8387,
+          "sylph": 0.8,
+          "sourmash": null,
+          "kraken2_conf0.1": 0.422535
+        },
+        "zymo_d6300_ont_gridion": {
+          "littoral_0.5.0": 1.0,
+          "littoral_0.6.0": 1.0,
+          "sylph": 1.0,
+          "sourmash": 0.956522,
+          "kraken2_conf0.1": 0.666667
+        },
+        "zymo_d6310_pacbio": {
+          "littoral_0.5.0": 0.3333,
+          "littoral_0.6.0": 0.4615,
+          "sylph": 0.461538,
+          "sourmash": 0.705882,
+          "kraken2_conf0.1": 0.583333
+        },
+        "nist_rm8375_iontorrent": {
+          "littoral_0.5.0": 1.0,
+          "littoral_0.6.0": 1.0,
+          "sylph": 1.0,
+          "sourmash": 1.0,
+          "kraken2_conf0.1": 0.4
+        },
+        "nist_rm8376_miseq": {
+          "littoral_0.5.0": 0.5,
+          "littoral_0.6.0": 0.5,
+          "sylph": 1.0,
+          "sourmash": 1.0,
+          "kraken2_conf0.1": 0.4
+        }
+      },
+      "abundance_l1_zymo_d6310_pacbio_0.6.0": 0.21593,
+      "source": [
+        "open benchmark results (all tools)",
+        "release metrics 0.6.0"
+      ],
+      "source_sha256": [
+        "17839692f123c526d4fe2a9129a3805bb5f95c58b88f4178d9ffbbf887af0c12",
+        "10b436a1c3cf2f1f8f259ffc90b2f41a9b306d97607b4e0ee2fc5d4018d34266"
+      ],
+      "wrong_species_added_0.7.0_vs_0.6.0": 0
+    },
+    "open_amr_exact_allele_f1": {
+      "per_isolate": {
+        "cdcfda_pa_SRR32629555": {
+          "species": "P. aeruginosa",
+          "littoral_0.4.1": 0.8333,
+          "littoral_0.6.0": 0.9375,
+          "kma": 0.9375
+        },
+        "cdcfda_sa_SRR6985724": {
+          "species": "S. aureus",
+          "littoral_0.4.1": 0.9091,
+          "littoral_0.6.0": 0.9231,
+          "kma": 0.8889
+        },
+        "cdcfda_ec_SRR6799406": {
+          "species": "E. coli",
+          "littoral_0.4.1": 0.7917,
+          "littoral_0.6.0": 0.7826,
+          "kma": 0.8571
+        },
+        "cdcfda_kp_SRR6985677": {
+          "species": "K. pneumoniae",
+          "littoral_0.4.1": 0.6737,
+          "littoral_0.6.0": 0.7654,
+          "kma": 0.7619
+        }
+      },
+      "source": [
+        "open benchmark report 0.6.0",
+        "release metrics 0.5.0",
+        "release metrics 0.7.0"
+      ],
+      "source_sha256": [
+        "92ab2974f55d4aedc57285bc7f512014a284c3568628e1ed24ba0f23d888526c",
+        "9a4bb21d213ba3e6f57bac6d0b56a9e5cc2952d81a9133a0c71e4c187d297dae",
+        "695412a2fb2f317860deb7ed3a188b5689da7e1af1210f7ef01804771a1c915e"
+      ]
+    },
+    "strain_mixtures_0.5.0": {
+      "ecoli_90_10_1M": {
+        "f1": 0.6667,
+        "l1": 0.2
+      },
+      "saureus_50_50_500k": {
+        "f1": 0.6667,
+        "l1": 1.0
+      },
+      "source": [
+        "release metrics 0.6.0"
+      ],
+      "source_sha256": [
+        "10b436a1c3cf2f1f8f259ffc90b2f41a9b306d97607b4e0ee2fc5d4018d34266"
+      ]
+    },
+    "compact_index_8522_hifi_stream_0.5.0": {
+      "wall_s": 939.695,
+      "vmhwm_gib": 12.6068,
+      "source": [
+        "0.5.0 compact-index runs"
+      ],
+      "source_sha256": [
+        "3d4dcba5a57d5496b9ca9907388858054085877c6d506d21eb5b530c7109b715"
+      ],
+      "gzip_library": "not recorded"
+    },
+    "zlib_ng_stream_8522": {
+      "D6300": {
+        "zlib_wall_s": 102.29,
+        "zlib_ng_wall_s": 96.27,
+        "zlib_ng_vmhwm_mb": 1291.11,
+        "tsv_byte_identical": true
+      },
+      "zymo_d6331_hifi": {
+        "zlib_wall_s": 367.5,
+        "zlib_ng_wall_s": 287.94,
+        "zlib_ng_vmhwm_mb": 1441.13,
+        "tsv_byte_identical": true
+      },
+      "source": [
+        "0.7.0 paired zlib and zlib-ng runs"
+      ],
+      "source_sha256": [
+        "2e32aa79eb8a29d9892ec588be9003df0581d745e038f46c18c1878e4e762533"
+      ]
+    },
+    "zlib_ng_hifi_0.6.0_vs_0.7.0_same_container": {
+      "0.6.0_mean_s": 287.752,
+      "0.6.0_spread_s": 12.154,
+      "0.7.0_mean_s": 276.089,
+      "0.7.0_spread_s": 5.975,
+      "source": [
+        "parallel replay study"
+      ],
+      "source_sha256": [
+        "7731876dbe0d85da1c1232586afbcfb0bb7556c27854e1cae631d5105c8785d5"
+      ]
+    },
+    "rrna_operon_false_calls": {
+      "n": 21,
+      "0.5.0": 10,
+      "0.6.0": 0,
+      "0.7.0": 0,
+      "source": [
+        "0.7.0 ribosomal operon runs",
+        "release metrics 0.6.0"
+      ],
+      "source_sha256": [
+        "8add40d41ad900c4b8f0cd2006a23537f4025f0ff1e5125845184e34985d0c44",
+        "10b436a1c3cf2f1f8f259ffc90b2f41a9b306d97607b4e0ee2fc5d4018d34266"
+      ]
+    },
+    "coverage_spike_null": {
+      "n": 8,
+      "species_false_calls": 0,
+      "taxonomy_rows": 0,
+      "source": [
+        "occupancy study"
+      ],
+      "source_sha256": [
+        "6d186ed6612019e5841b53b48f2e43c20d1322931b27dc8141a68fff172a8317"
+      ]
+    },
+    "csf_v2_noncompetitive_check": {
+      "called": 112,
+      "confirmed": 112,
+      "rule": "at least 3 reads align to the called genome; relatives not excluded",
+      "source": [
+        "release metrics 0.7.0"
+      ],
+      "source_sha256": [
+        "695412a2fb2f317860deb7ed3a188b5689da7e1af1210f7ef01804771a1c915e"
+      ]
+    },
+    "gzip_replay_bitflips": {
+      "zlib_1_2_13": {
+        "refused": 600,
+        "zero_corrupted_bytes_delivered": 600,
+        "total": 600
+      },
+      "zlib_ng_2_3_3": {
+        "refused": 600,
+        "zero_corrupted_bytes_delivered": 600,
+        "total": 600
+      },
+      "source": [
+        "parallel replay study"
+      ],
+      "source_sha256": [
+        "7731876dbe0d85da1c1232586afbcfb0bb7556c27854e1cae631d5105c8785d5"
+      ]
+    },
+    "low_memory_limit_aborts": {
+      "n_runs": 81,
+      "0.6.0": 18,
+      "0.7.0": 0,
+      "source": [
+        "parallel replay study"
+      ],
+      "source_sha256": [
+        "7731876dbe0d85da1c1232586afbcfb0bb7556c27854e1cae631d5105c8785d5"
+      ]
+    },
+    "source_lines": {
+      "merge_step_net": -1997,
+      "release_net_vs_0.6.0": -310,
+      "source": [
+        "pipeline merge study",
+        "git diff 63b7b7d -- src"
+      ],
+      "source_sha256": [
+        "ba221a8147d16c169c0b927c14416d02443e71d5bfa4e364ec97d2dd72811313",
+        null
+      ]
+    },
+    "index_build_scaling_0.5.0": {
+      "points": [
+        {
+          "n_genomes": 305,
+          "standard_gb": 1.687,
+          "compact_gb": 1.136,
+          "compact_build_wall_s": 32.36,
+          "compact_build_peak_rss_mb": 2656.78
+        },
+        {
+          "n_genomes": 1005,
+          "standard_gb": 5.506,
+          "compact_gb": 3.066,
+          "compact_build_wall_s": 97.82,
+          "compact_build_peak_rss_mb": 2796.12
+        },
+        {
+          "n_genomes": 2506,
+          "standard_gb": 15.378,
+          "compact_gb": 8.134,
+          "compact_build_wall_s": 279.78,
+          "compact_build_peak_rss_mb": 3514.71
+        },
+        {
+          "n_genomes": 8522,
+          "standard_gb": 49.302,
+          "compact_gb": 25.301,
+          "compact_build_wall_s": 1007.473,
+          "compact_build_peak_rss_mb": 5095.68
+        }
+      ],
+      "standard_8522_build_wall_s": 962.298,
+      "standard_8522_build_peak_rss_mb": 6265.0,
+      "source": [
+        "0.5.0 index builds"
+      ],
+      "source_sha256": [
+        "3d4dcba5a57d5496b9ca9907388858054085877c6d506d21eb5b530c7109b715"
+      ]
+    }
+  },
   "paired_builds_v041_vs_v050": {
-    "v031_sha": "652876de243402f97b96d911f2dbe075d960a858d14b1a9e3f4fdb8ed1a0a881",
-    "v032_sha": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "v031_sha": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "v032_sha": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "builds": {
       "c_neoformans_18p9Mb": {
         "v031_wall_s": [
-          1.01,
           1.03,
-          1.0
+          1.02,
+          1.5
         ],
         "v031_peak_rss_mb": [
-          123.13,
-          122.44,
-          123.0
+          123.5,
+          123.84,
+          121.83
         ],
         "v032_wall_s": [
           1.01,
-          1.03,
-          1.09
+          1.09,
+          1.08
         ],
         "v032_peak_rss_mb": [
-          123.56,
-          122.4,
-          122.91
+          122.58,
+          123.66,
+          123.43
         ],
         "v031_size_bytes": 33462320,
         "v032_size_bytes": 33462320
       },
       "dev30": {
         "v031_wall_s": [
-          17.74,
-          18.01,
-          19.26
+          17.8,
+          17.78,
+          18.21
         ],
         "v031_peak_rss_mb": [
-          984.37,
-          981.53,
-          978.03
+          973.79,
+          974.96,
+          968.5
         ],
         "v032_wall_s": [
-          17.91,
-          19.09,
-          18.79
+          17.59,
+          18.67,
+          18.25
         ],
         "v032_peak_rss_mb": [
-          967.67,
-          973.21,
-          968.89
+          980.67,
+          961.41,
+          964.09
         ],
         "v031_size_bytes": 709102352,
         "v032_size_bytes": 709102352
       },
       "core305": {
         "v031_wall_s": [
-          33.36,
-          34.83,
-          34.2
+          36.35,
+          34.12,
+          33.75
         ],
         "v031_peak_rss_mb": [
-          1847.01,
-          1871.48,
-          1849.83
+          1838.79,
+          1876.1,
+          1875.36
         ],
         "v032_wall_s": [
-          33.83,
-          33.8,
-          33.98
+          36.53,
+          33.09,
+          33.1
         ],
         "v032_peak_rss_mb": [
-          1873.58,
-          1870.37,
-          1863.23
+          1879.8,
+          1860.07,
+          1842.05
         ],
         "v031_size_bytes": 1687189664,
         "v032_size_bytes": 1687189664
       },
       "scale1005": {
         "v031_wall_s": [
-          95.03,
-          91.63,
-          93.74
+          108.34,
+          94.61,
+          92.41
         ],
         "v031_peak_rss_mb": [
-          1937.87,
-          1973.34,
-          1935.25
+          1938.31,
+          1933.39,
+          1920.99
         ],
         "v032_wall_s": [
-          95.65,
-          94.47,
-          93.19
+          95.21,
+          93.69,
+          94.76
         ],
         "v032_peak_rss_mb": [
-          1981.11,
-          1936.42,
-          1934.14
+          1942.67,
+          1954.9,
+          1929.25
         ],
         "v031_size_bytes": 5506469912,
         "v032_size_bytes": 5506469912
@@ -557,14 +1047,14 @@
     }
   },
   "v050_extra_checks": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "v041_sha256": "652876de243402f97b96d911f2dbe075d960a858d14b1a9e3f4fdb8ed1a0a881",
-    "cli_version": "littoral 0.6.0",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "v041_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "cli_version": "littoral 0.7.0",
     "core305_v3_build": {
       "sd_bytes": 1687189664,
-      "sd_wall_s": 42.97,
+      "sd_wall_s": 32.43,
       "qd_bytes": 1136175728,
-      "qd_wall_s": 36.76,
+      "qd_wall_s": 28.54,
       "v2_bytes": 1694527136,
       "ratio_sd_over_qd": 1.485
     },
@@ -646,61 +1136,62 @@
   },
   "v060_d6331_hifi_8500": {
     "v041_stream": {
-      "wall_s": 428.08,
-      "vmhwm_mb": 1253.6,
-      "vmhwm_gib": 1.224,
+      "wall_s": 445.16,
+      "vmhwm_mb": 1259.77,
+      "vmhwm_gib": 1.23,
       "spill_gb": 0.0,
       "n_species": 15,
       "em_converged": true
     },
     "v050_mmap": {
-      "wall_s": 203.53,
-      "vmhwm_mb": 47262.09,
-      "vmhwm_gib": 46.154,
+      "wall_s": 231.63,
+      "vmhwm_mb": 47287.28,
+      "vmhwm_gib": 46.179,
       "spill_gb": 0.0,
       "n_species": 15,
       "em_converged": true
     },
     "v050_stream": {
-      "wall_s": 381.05,
-      "vmhwm_mb": 1249.82,
-      "vmhwm_gib": 1.221,
+      "wall_s": 391.35,
+      "vmhwm_mb": 1446.87,
+      "vmhwm_gib": 1.413,
       "spill_gb": 0.0,
       "n_species": 15,
       "em_converged": true
     }
   },
   "v060_rc2_headlines": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "v050_sha256": "652876de243402f97b96d911f2dbe075d960a858d14b1a9e3f4fdb8ed1a0a881",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "v050_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
     "probes": {
       "305": {
         "path": "core305.lit",
         "st_dev": 19,
         "size_bytes": 1694527136,
-        "rss_before_kb": 13636,
-        "rss_after_kb": 15684,
+        "rss_before_kb": 13692,
+        "rss_after_kb": 15740,
         "delta_mb": 2.0
       },
       "2500": {
         "path": "bb2500.lit",
         "st_dev": 19,
         "size_bytes": 15259809184,
-        "rss_before_kb": 13748,
-        "rss_after_kb": 15796,
+        "rss_before_kb": 13724,
+        "rss_after_kb": 15772,
         "delta_mb": 2.0
       }
     },
     "strain_mixtures": {
       "ecoli_90_10_1M": {
         "v0.5.0": {
-          "tp": 1,
+          "tp": 2,
           "fp": 0,
-          "fn": 1,
-          "f1": 0.6667,
-          "l1": 0.2,
+          "fn": 0,
+          "f1": 1.0,
+          "l1": 0.021513,
           "called": {
-            "GCF_003000615.1": 0.99313683
+            "GCF_003000615.1": 0.90488318,
+            "GCF_003288415.1": 0.0886682
           }
         },
         "v0.6.0": {
@@ -717,13 +1208,14 @@
       },
       "saureus_50_50_500k": {
         "v0.5.0": {
-          "tp": 1,
+          "tp": 2,
           "fp": 0,
-          "fn": 1,
-          "f1": 0.6667,
-          "l1": 1.0,
+          "fn": 0,
+          "f1": 1.0,
+          "l1": 0.673869,
           "called": {
-            "GCF_003193725.1": 0.99925381
+            "GCF_003193725.1": 0.83641184,
+            "GCF_003193965.1": 0.16296357
           }
         },
         "v0.6.0": {
@@ -1042,7 +1534,7 @@
       }
     ],
     "enospc_and_as256": {
-      "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+      "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
       "enospc_forced_spill_efbig": {
         "rc": 2,
         "leftover_tsvs": [],
@@ -1070,32 +1562,32 @@
     "SRR23926897": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 4.02
+      "wall_s": 7.4
     },
     "SRR23926888": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 4.43
+      "wall_s": 6.75
     },
     "zymo_d6306_ont_16s": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 13.11
+      "wall_s": 21.92
     },
     "amplicon_16s_ERR14714122": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 14.25
+      "wall_s": 20.86
     },
     "trap_null_50k": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 1.58
+      "wall_s": 2.25
     },
     "amplicon_its2_SRR40811401": {
       "n_species": 0,
       "n_amr": 0,
-      "wall_s": 2.7
+      "wall_s": 4.4
     }
   },
   "v050_tg_8500_syn": {
@@ -1125,132 +1617,44 @@
     }
   },
   "cami2_strain_madness_f1": {
-    "binary_sha256_new": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "binary_sha256_old": "652876de243402f97b96d911f2dbe075d960a858d14b1a9e3f4fdb8ed1a0a881",
+    "binary_sha256_new": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
     "samples": {
       "strain_sr_s0": {
         "n_truth": 20,
-        "v0.5.0": {
-          "tp": 10,
-          "fp": 7,
-          "fn": 10,
-          "f1": 0.540541,
-          "fp_taxids": [
-            "151781",
-            "2844222",
-            "2846274",
-            "3060514",
-            "3060517",
-            "328812",
-            "546"
-          ],
-          "fn_taxids": [
-            "1235803",
-            "1363",
-            "1639133",
-            "257758",
-            "28037",
-            "481743",
-            "550",
-            "671267",
-            "68892",
-            "97137"
-          ]
-        },
         "v0.6.0": {
           "tp": 10,
           "fp": 7,
           "fn": 10,
-          "f1": 0.540541,
-          "fp_taxids": [
-            "151781",
-            "2844222",
-            "2846274",
-            "3060514",
-            "3060517",
-            "328812",
-            "546"
-          ],
-          "fn_taxids": [
-            "1235803",
-            "1363",
-            "1639133",
-            "257758",
-            "28037",
-            "481743",
-            "550",
-            "671267",
-            "68892",
-            "97137"
-          ]
+          "f1": 0.540541
+        },
+        "v0.7.0": {
+          "tp": 10,
+          "fp": 7,
+          "fn": 10,
+          "f1": 0.540541
         }
       },
       "strain_sr_s1": {
         "n_truth": 20,
-        "v0.5.0": {
-          "tp": 11,
-          "fp": 10,
-          "fn": 9,
-          "f1": 0.536585,
-          "fp_taxids": [
-            "151781",
-            "1747",
-            "2844179",
-            "2844222",
-            "2846274",
-            "3060510",
-            "3060514",
-            "3060517",
-            "3133180",
-            "546"
-          ],
-          "fn_taxids": [
-            "1235803",
-            "1363",
-            "1639133",
-            "28037",
-            "481743",
-            "550",
-            "671267",
-            "68892",
-            "97137"
-          ]
-        },
         "v0.6.0": {
           "tp": 11,
           "fp": 10,
           "fn": 9,
-          "f1": 0.536585,
-          "fp_taxids": [
-            "151781",
-            "1747",
-            "2844179",
-            "2844222",
-            "2846274",
-            "3060510",
-            "3060514",
-            "3060517",
-            "3133180",
-            "546"
-          ],
-          "fn_taxids": [
-            "1235803",
-            "1363",
-            "1639133",
-            "28037",
-            "481743",
-            "550",
-            "671267",
-            "68892",
-            "97137"
-          ]
+          "f1": 0.536585
+        },
+        "v0.7.0": {
+          "tp": 11,
+          "fp": 10,
+          "fn": 9,
+          "f1": 0.536585
         }
       }
     }
   },
   "host_bias_2kb_and_vzv": {
-    "binary_sha256_new": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
-    "binary_sha256_old": "652876de243402f97b96d911f2dbe075d960a858d14b1a9e3f4fdb8ed1a0a881",
+    "binary_sha256_new": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
+    "binary_sha256_old": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
     "host_bias_2kb_curve": {
       "0pct": {
         "v032_bias": 0.0,
@@ -1347,13 +1751,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13672,
-        "rss_after_kb": 15724,
-        "delta_mb": 2.0
+        "rss_before_kb": 13636,
+        "rss_after_kb": 15708,
+        "delta_mb": 2.02
       },
       "v040_mmap": {
-        "wall_s": 90.452,
-        "vmhwm_mb": 47414.22,
+        "wall_s": 86.619,
+        "vmhwm_mb": 47464.36,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
@@ -1366,22 +1770,22 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 132.519,
-        "vmhwm_mb": 1124.7,
+        "wall_s": 100.019,
+        "vmhwm_mb": 1122.95,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 28,
         "em_kkt_gap": 9.3037e-14,
         "em_nats_gap": 7.7239e-07,
-        "spill_bytes": 527741612,
+        "spill_bytes": 527682188,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 127.474,
-        "vmhwm_mb": 47418.23,
+        "wall_s": 84.143,
+        "vmhwm_mb": 47446.42,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
@@ -1394,15 +1798,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 141.077,
-        "vmhwm_mb": 1172.67,
+        "wall_s": 96.725,
+        "vmhwm_mb": 1304.41,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 28,
         "em_kkt_gap": 9.3037e-14,
         "em_nats_gap": 7.7239e-07,
-        "spill_bytes": 527915169,
+        "spill_bytes": 527726347,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1414,15 +1818,15 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13668,
-        "rss_after_kb": 15716,
+        "rss_before_kb": 13684,
+        "rss_after_kb": 15732,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 126.721,
-        "vmhwm_mb": 47673.48,
+        "wall_s": 128.13,
+        "vmhwm_mb": 47674.35,
         "cg_mb": null,
-        "n_called_species": 221,
+        "n_called_species": 224,
         "em_converged": true,
         "em_iterations": 52,
         "em_kkt_gap": 2.1982e-14,
@@ -1433,22 +1837,22 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 240.419,
-        "vmhwm_mb": 1328.13,
+        "wall_s": 220.944,
+        "vmhwm_mb": 1346.88,
         "cg_mb": null,
-        "n_called_species": 221,
+        "n_called_species": 224,
         "em_converged": true,
         "em_iterations": 52,
         "em_kkt_gap": 2.1982e-14,
         "em_nats_gap": 4.5984e-07,
-        "spill_bytes": 2243191543,
+        "spill_bytes": 2243130504,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 150.182,
-        "vmhwm_mb": 47673.84,
+        "wall_s": 153.032,
+        "vmhwm_mb": 47737.98,
         "cg_mb": null,
         "n_called_species": 224,
         "em_converged": true,
@@ -1461,15 +1865,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 224.052,
-        "vmhwm_mb": 1326.99,
+        "wall_s": 168.577,
+        "vmhwm_mb": 1488.17,
         "cg_mb": null,
         "n_called_species": 224,
         "em_converged": true,
         "em_iterations": 52,
         "em_kkt_gap": 2.1982e-14,
         "em_nats_gap": 4.5984e-07,
-        "spill_bytes": 2243200198,
+        "spill_bytes": 2243208156,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1486,8 +1890,8 @@
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 147.004,
-        "vmhwm_mb": 47738.81,
+        "wall_s": 121.378,
+        "vmhwm_mb": 47741.53,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
@@ -1500,22 +1904,22 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 247.705,
-        "vmhwm_mb": 1453.36,
+        "wall_s": 182.462,
+        "vmhwm_mb": 1476.62,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
         "em_iterations": 50,
         "em_kkt_gap": 2.7534e-14,
         "em_nats_gap": 5.8771e-07,
-        "spill_bytes": 2335810012,
+        "spill_bytes": 2335911819,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 156.338,
-        "vmhwm_mb": 47742.19,
+        "wall_s": 138.2,
+        "vmhwm_mb": 47798.25,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
@@ -1528,15 +1932,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 239.644,
-        "vmhwm_mb": 1502.49,
+        "wall_s": 160.954,
+        "vmhwm_mb": 1617.61,
         "cg_mb": null,
         "n_called_species": 248,
         "em_converged": true,
         "em_iterations": 50,
         "em_kkt_gap": 2.7534e-14,
         "em_nats_gap": 5.8771e-07,
-        "spill_bytes": 2335892029,
+        "spill_bytes": 2335811088,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1548,13 +1952,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13700,
-        "rss_after_kb": 15748,
+        "rss_before_kb": 13716,
+        "rss_after_kb": 15764,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 43.266,
-        "vmhwm_mb": 46802.09,
+        "wall_s": 48.725,
+        "vmhwm_mb": 46803.69,
         "cg_mb": null,
         "n_called_species": 185,
         "em_converged": true,
@@ -1567,22 +1971,22 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 120.662,
-        "vmhwm_mb": 1218.68,
+        "wall_s": 134.536,
+        "vmhwm_mb": 1220.74,
         "cg_mb": null,
         "n_called_species": 185,
         "em_converged": true,
         "em_iterations": 48,
         "em_kkt_gap": 1.5159e-09,
         "em_nats_gap": 0.000398,
-        "spill_bytes": 2551581399,
+        "spill_bytes": 2551580431,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 47.207,
-        "vmhwm_mb": 46803.89,
+        "wall_s": 56.894,
+        "vmhwm_mb": 46812.57,
         "cg_mb": null,
         "n_called_species": 185,
         "em_converged": true,
@@ -1595,15 +1999,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 126.869,
-        "vmhwm_mb": 1223.21,
+        "wall_s": 104.361,
+        "vmhwm_mb": 1236.53,
         "cg_mb": null,
         "n_called_species": 185,
         "em_converged": true,
         "em_iterations": 48,
         "em_kkt_gap": 1.5159e-09,
         "em_nats_gap": 0.000398,
-        "spill_bytes": 2551581243,
+        "spill_bytes": 2551572838,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1615,13 +2019,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13696,
-        "rss_after_kb": 15744,
+        "rss_before_kb": 13704,
+        "rss_after_kb": 15752,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 104.777,
-        "vmhwm_mb": 48249.62,
+        "wall_s": 101.354,
+        "vmhwm_mb": 48249.91,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
@@ -1652,15 +2056,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 123.808,
-        "vmhwm_mb": 1216.43,
+        "wall_s": 130.01,
+        "vmhwm_mb": 1249.29,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
         "em_iterations": 21,
         "em_kkt_gap": 7.0388e-14,
         "em_nats_gap": 7.443e-07,
-        "spill_bytes": 1357801717,
+        "spill_bytes": 1357722730,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -1684,8 +2088,8 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 126.229,
-        "vmhwm_mb": 48252.25,
+        "wall_s": 111.796,
+        "vmhwm_mb": 48291.75,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
@@ -1716,15 +2120,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 126.786,
-        "vmhwm_mb": 1365.96,
+        "wall_s": 123.248,
+        "vmhwm_mb": 1366.21,
         "cg_mb": null,
         "n_called_species": 17,
         "em_converged": true,
         "em_iterations": 21,
         "em_kkt_gap": 7.0388e-14,
         "em_nats_gap": 7.443e-07,
-        "spill_bytes": 1357830145,
+        "spill_bytes": 1358130875,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -1754,13 +2158,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13700,
-        "rss_after_kb": 15748,
+        "rss_before_kb": 13688,
+        "rss_after_kb": 15736,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 80.128,
-        "vmhwm_mb": 48196.64,
+        "wall_s": 84.691,
+        "vmhwm_mb": 48200.76,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
@@ -1795,15 +2199,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 99.615,
-        "vmhwm_mb": 1243.57,
+        "wall_s": 106.932,
+        "vmhwm_mb": 1203.8,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
         "em_iterations": 19,
         "em_kkt_gap": 8.9222e-11,
         "em_nats_gap": 0.000939,
-        "spill_bytes": 1279624787,
+        "spill_bytes": 1279760526,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -1831,8 +2235,8 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 80.755,
-        "vmhwm_mb": 48198.19,
+        "wall_s": 86.582,
+        "vmhwm_mb": 48236.53,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
@@ -1867,15 +2271,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 96.857,
-        "vmhwm_mb": 1295.07,
+        "wall_s": 107.265,
+        "vmhwm_mb": 1222.2,
         "cg_mb": null,
         "n_called_species": 21,
         "em_converged": true,
         "em_iterations": 19,
         "em_kkt_gap": 8.9222e-11,
         "em_nats_gap": 0.000939,
-        "spill_bytes": 1279884599,
+        "spill_bytes": 1279845026,
         "index_mode": "stream",
         "called_taxids": [
           "1280",
@@ -1909,13 +2313,13 @@
         "path": "bb_refseq_8500.lit",
         "st_dev": 19,
         "size_bytes": 48775760312,
-        "rss_before_kb": 13700,
-        "rss_after_kb": 15748,
+        "rss_before_kb": 13692,
+        "rss_after_kb": 15740,
         "delta_mb": 2.0
       },
       "v040_mmap": {
-        "wall_s": 17.402,
-        "vmhwm_mb": 46770.34,
+        "wall_s": 23.634,
+        "vmhwm_mb": 46771.43,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
@@ -1928,22 +2332,22 @@
         "eq_v040_mmap_4tsv": null
       },
       "v040_stream": {
-        "wall_s": 44.421,
-        "vmhwm_mb": 1213.2,
+        "wall_s": 58.151,
+        "vmhwm_mb": 1204.16,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 31,
         "em_kkt_gap": 1.1081e-09,
         "em_nats_gap": 0.000144,
-        "spill_bytes": 1055525854,
+        "spill_bytes": 1055465672,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": null
       },
       "v041_mmap": {
-        "wall_s": 18.316,
-        "vmhwm_mb": 46771.42,
+        "wall_s": 24.951,
+        "vmhwm_mb": 46779.92,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
@@ -1956,15 +2360,15 @@
         "eq_v040_mmap_4tsv": null
       },
       "v041_stream": {
-        "wall_s": 43.956,
-        "vmhwm_mb": 1203.91,
+        "wall_s": 43.367,
+        "vmhwm_mb": 1212.25,
         "cg_mb": null,
         "n_called_species": 11,
         "em_converged": true,
         "em_iterations": 31,
         "em_kkt_gap": 1.1081e-09,
         "em_nats_gap": 0.000144,
-        "spill_bytes": 1055539772,
+        "spill_bytes": 1055488509,
         "index_mode": "stream",
         "called_taxids": null,
         "eq_v040_mmap_4tsv": true
@@ -1972,13 +2376,13 @@
     }
   },
   "c2_bb2500_byte_identity": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "n_genomes": 2506,
     "sha_orig": "b61807498397cafcfb4d3badb60c8cbbf3cb30859ec0cb0d7271aba3dec25773",
     "sha_perm_rc_tax": "b61807498397cafcfb4d3badb60c8cbbf3cb30859ec0cb0d7271aba3dec25773",
     "lit_byte_eq": true,
-    "wall_orig_s": 206.26,
-    "wall_perm_s": 209.91,
+    "wall_orig_s": 261.04,
+    "wall_perm_s": 253.82,
     "size_bytes": 15006963544
   },
   "capacity_guards": {
@@ -2017,7 +2421,7 @@
     "primary_metrics": {
       "em_non_converged_rate": "0/19",
       "mean_amr_plus_family_f1": 0.8877,
-      "mean_mock_f1_reconciled": 0.7683
+      "mean_mock_f1_reconciled": 0.8095
     },
     "null_false_calls": {
       "amplicon_its2": "0/1",
@@ -2026,8 +2430,8 @@
       "mateswap_byte_identical": true,
       "null_random_100k": "0/1"
     },
-    "runtime_s": 620.15,
-    "peak_rss_mb": 15273.56,
+    "runtime_s": 681.57,
+    "peak_rss_mb": 15285.47,
     "per_dataset": {
       "atcc_msa1003_hifi": {
         "em_converged": true,
@@ -2035,89 +2439,89 @@
         "fn": 6,
         "fp": 2,
         "l1": 0.475198,
-        "peak_rss_mb": 15273.56,
+        "peak_rss_mb": 15285.47,
         "tp": 14,
-        "wall_s": 185.329
+        "wall_s": 203.649
       },
       "cdcfda_ec_SRR6799406": {
         "amr_plus_exact_f1": 0.782609,
         "amr_plus_family_f1": 0.826087,
         "em_converged": true,
-        "wall_s": 25.31
+        "wall_s": 27.744
       },
       "cdcfda_kp_SRR6985677": {
         "amr_plus_exact_f1": 0.765432,
         "amr_plus_family_f1": 0.864198,
         "em_converged": true,
-        "wall_s": 31.383
+        "wall_s": 39.424
       },
       "cdcfda_pa_SRR32629555": {
         "amr_plus_exact_f1": 0.9375,
         "amr_plus_family_f1": 0.9375,
         "em_converged": true,
-        "wall_s": 7.665
+        "wall_s": 8.142
       },
       "cdcfda_sa_SRR6985724": {
         "amr_plus_exact_f1": 0.923077,
         "amr_plus_family_f1": 0.923077,
         "em_converged": true,
-        "wall_s": 18.576
+        "wall_s": 19.452
       },
       "lso_b_cereus": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 0,
         "same_genus_sister_fp": 0,
-        "wall_s": 5.319
+        "wall_s": 5.307
       },
       "lso_e_faecium": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.955
+        "wall_s": 4.112
       },
       "lso_k_variicola": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 1,
-        "wall_s": 7.686
+        "wall_s": 10.008
       },
       "lso_n_glabratus": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 3,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.049
+        "wall_s": 3.365
       },
       "lso_n_lactamica": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 4,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.233
+        "wall_s": 3.113
       },
       "lso_p_putida": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 2,
         "same_genus_sister_fp": 0,
-        "wall_s": 4.541
+        "wall_s": 4.788
       },
       "lso_s_epidermidis": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 0,
-        "wall_s": 3.44
+        "wall_s": 3.419
       },
       "lso_s_mitis": {
         "em_converged": true,
         "low_ani_lt0p90_calls": 0,
         "n_called_species": 1,
         "same_genus_sister_fp": 1,
-        "wall_s": 3.159
+        "wall_s": 3.295
       },
       "nist_rm8375_iontorrent": {
         "em_converged": true,
@@ -2125,9 +2529,9 @@
         "fn": 0,
         "fp": 0,
         "l1": 0.0,
-        "peak_rss_mb": 14779.48,
+        "peak_rss_mb": 14800.77,
         "tp": 1,
-        "wall_s": 4.218
+        "wall_s": 5.394
       },
       "nist_rm8376_miseq": {
         "em_converged": true,
@@ -2135,9 +2539,9 @@
         "fn": 0,
         "fp": 2,
         "l1": 7.9e-05,
-        "peak_rss_mb": 14777.81,
+        "peak_rss_mb": 14793.5,
         "tp": 1,
-        "wall_s": 8.737
+        "wall_s": 10.096
       },
       "zymo_d6300_ont_gridion": {
         "em_converged": true,
@@ -2145,19 +2549,19 @@
         "fn": 0,
         "fp": 0,
         "l1": 0.314709,
-        "peak_rss_mb": 14790.13,
+        "peak_rss_mb": 14796.67,
         "tp": 11,
-        "wall_s": 7.235
+        "wall_s": 7.467
       },
       "zymo_d6310_pacbio": {
         "em_converged": true,
-        "f1_reconciled": 0.461538,
-        "fn": 7,
+        "f1_reconciled": 0.75,
+        "fn": 4,
         "fp": 0,
-        "l1": 0.215926,
-        "peak_rss_mb": 14796.33,
-        "tp": 3,
-        "wall_s": 6.284
+        "l1": 0.709834,
+        "peak_rss_mb": 14813.22,
+        "tp": 6,
+        "wall_s": 7.057
       },
       "zymo_d6331_hifi": {
         "em_converged": true,
@@ -2165,9 +2569,9 @@
         "fn": 4,
         "fp": 1,
         "l1": 0.99368,
-        "peak_rss_mb": 15186.88,
+        "peak_rss_mb": 15212.85,
         "tp": 13,
-        "wall_s": 213.927
+        "wall_s": 235.541
       },
       "zymo_d6331_ilmn": {
         "em_converged": true,
@@ -2175,9 +2579,9 @@
         "fn": 5,
         "fp": 1,
         "l1": 0.987375,
-        "peak_rss_mb": 15132.7,
+        "peak_rss_mb": 15183.79,
         "tp": 12,
-        "wall_s": 49.265
+        "wall_s": 51.295
       }
     }
   },
@@ -2185,104 +2589,104 @@
     "primary_metrics": {
       "em_non_converged_rate": "0/19",
       "mean_amr_plus_family_f1": 0.8877,
-      "mean_mock_f1_reconciled": 0.75
+      "mean_mock_f1_reconciled": 0.7683
     },
-    "runtime_s": 561.38,
-    "peak_rss_mb": 15277.4
+    "runtime_s": 620.15,
+    "peak_rss_mb": 15273.56
   },
   "paired_builds_3x": {
     "c_neoformans_18p9Mb": {
       "v031_wall_s": [
-        1.01,
         1.03,
-        1.0
+        1.02,
+        1.5
       ],
       "v031_peak_rss_mb": [
-        123.13,
-        122.44,
-        123.0
+        123.5,
+        123.84,
+        121.83
       ],
       "v032_wall_s": [
         1.01,
-        1.03,
-        1.09
+        1.09,
+        1.08
       ],
       "v032_peak_rss_mb": [
-        123.56,
-        122.4,
-        122.91
+        122.58,
+        123.66,
+        123.43
       ],
       "v031_size_bytes": 33462320,
       "v032_size_bytes": 33462320
     },
     "dev30": {
       "v031_wall_s": [
-        17.74,
-        18.01,
-        19.26
+        17.8,
+        17.78,
+        18.21
       ],
       "v031_peak_rss_mb": [
-        984.37,
-        981.53,
-        978.03
+        973.79,
+        974.96,
+        968.5
       ],
       "v032_wall_s": [
-        17.91,
-        19.09,
-        18.79
+        17.59,
+        18.67,
+        18.25
       ],
       "v032_peak_rss_mb": [
-        967.67,
-        973.21,
-        968.89
+        980.67,
+        961.41,
+        964.09
       ],
       "v031_size_bytes": 709102352,
       "v032_size_bytes": 709102352
     },
     "core305": {
       "v031_wall_s": [
-        33.36,
-        34.83,
-        34.2
+        36.35,
+        34.12,
+        33.75
       ],
       "v031_peak_rss_mb": [
-        1847.01,
-        1871.48,
-        1849.83
+        1838.79,
+        1876.1,
+        1875.36
       ],
       "v032_wall_s": [
-        33.83,
-        33.8,
-        33.98
+        36.53,
+        33.09,
+        33.1
       ],
       "v032_peak_rss_mb": [
-        1873.58,
-        1870.37,
-        1863.23
+        1879.8,
+        1860.07,
+        1842.05
       ],
       "v031_size_bytes": 1687189664,
       "v032_size_bytes": 1687189664
     },
     "scale1005": {
       "v031_wall_s": [
-        95.03,
-        91.63,
-        93.74
+        108.34,
+        94.61,
+        92.41
       ],
       "v031_peak_rss_mb": [
-        1937.87,
-        1973.34,
-        1935.25
+        1938.31,
+        1933.39,
+        1920.99
       ],
       "v032_wall_s": [
-        95.65,
-        94.47,
-        93.19
+        95.21,
+        93.69,
+        94.76
       ],
       "v032_peak_rss_mb": [
-        1981.11,
-        1936.42,
-        1934.14
+        1942.67,
+        1954.9,
+        1929.25
       ],
       "v031_size_bytes": 5506469912,
       "v032_size_bytes": 5506469912
@@ -2291,376 +2695,376 @@
   "paired_queries_3x": {
     "zymo_d6310": {
       "v031_wall_s": [
-        54.34,
-        54.26,
-        55.8
+        42.34,
+        36.7,
+        40.25
       ],
       "v031_peak_rss_mb": [
-        1870.1,
-        1855.8,
-        1855.57
+        1863.92,
+        1856.66,
+        1857.64
       ],
       "v032_wall_s": [
-        50.95,
-        53.65,
-        52.73
+        35.93,
+        36.78,
+        39.4
       ],
       "v032_peak_rss_mb": [
-        1862.62,
-        1859.87,
-        1858.28
+        1886.8,
+        1886.39,
+        1894.8
       ]
     },
     "zymo_d6300_305": {
       "v031_wall_s": [
-        15.38,
-        16.41,
-        15.21
+        11.49,
+        11.66,
+        12.3
       ],
       "v031_peak_rss_mb": [
-        1882.66,
-        1877.41,
-        1872.04
+        1871.95,
+        1872.5,
+        1885.21
       ],
       "v032_wall_s": [
-        15.19,
-        15.65,
-        15.58
+        11.22,
+        12.41,
+        12.69
       ],
       "v032_peak_rss_mb": [
-        1867.99,
-        1882.82,
-        1872.4
+        1889.39,
+        1886.91,
+        1877.33
       ]
     },
     "zymo_d6300_1005": {
       "v031_wall_s": [
-        22.95,
-        23.01,
-        23.38
+        18.75,
+        19.01,
+        17.36
       ],
       "v031_peak_rss_mb": [
-        5530.74,
-        5537.19,
-        5531.25
+        5543.78,
+        5532.82,
+        5532.88
       ],
       "v032_wall_s": [
-        24.3,
-        23.47,
-        24.13
+        19.83,
+        18.0,
+        17.21
       ],
       "v032_peak_rss_mb": [
-        5536.63,
-        5543.14,
-        5536.95
+        5559.2,
+        5562.56,
+        5559.53
       ]
     },
     "atcc_1003": {
       "v031_wall_s": [
-        5.01,
-        5.14,
-        4.82
+        4.48,
+        4.76,
+        4.67
       ],
       "v031_peak_rss_mb": [
-        1833.2,
-        1827.87,
-        1828.1
+        1824.71,
+        1828.43,
+        1823.7
       ],
       "v032_wall_s": [
-        5.19,
-        5.1,
-        4.98
+        4.89,
+        4.78,
+        4.94
       ],
       "v032_peak_rss_mb": [
-        1831.35,
-        1824.2,
-        1834.2
+        1841.82,
+        1839.05,
+        1835.7
       ]
     },
     "hmp_mock": {
       "v031_wall_s": [
-        5.32,
-        5.28,
-        5.08
+        4.72,
+        4.71,
+        4.66
       ],
       "v031_peak_rss_mb": [
-        1731.87,
-        1733.67,
-        1733.3
+        1733.68,
+        1734.32,
+        1732.46
       ],
       "v032_wall_s": [
-        5.34,
-        5.13,
-        5.06
+        4.8,
+        4.84,
+        4.64
       ],
       "v032_peak_rss_mb": [
-        1734.49,
-        1733.95,
-        1732.74
+        1743.12,
+        1745.56,
+        1742.33
       ]
     },
     "ont_meta": {
       "v031_wall_s": [
-        5.28,
-        5.37,
-        5.35
+        5.51,
+        4.94,
+        4.81
       ],
       "v031_peak_rss_mb": [
-        1997.22,
-        2002.99,
-        2003.36
+        2003.2,
+        1999.21,
+        2001.77
       ],
       "v032_wall_s": [
-        5.54,
-        5.47,
-        5.44
+        4.89,
+        4.66,
+        4.48
       ],
       "v032_peak_rss_mb": [
-        2001.16,
-        2008.11,
-        2003.91
+        2011.06,
+        2005.56,
+        2009.99
       ]
     },
     "atcc_1002": {
       "v031_wall_s": [
-        2.83,
-        2.97,
-        2.86
+        2.95,
+        2.75,
+        2.73
       ],
       "v031_peak_rss_mb": [
-        1751.1,
-        1749.09,
-        1749.63
+        1751.54,
+        1749.12,
+        1750.21
       ],
       "v032_wall_s": [
-        2.9,
-        3.03,
-        2.84
+        2.75,
+        2.73,
+        2.81
       ],
       "v032_peak_rss_mb": [
-        1749.32,
-        1749.41,
-        1749.01
+        1761.56,
+        1761.84,
+        1760.95
       ]
     },
     "hifi_meta": {
       "v031_wall_s": [
-        2.86,
-        2.86,
-        2.86
+        2.42,
+        2.63,
+        2.43
       ],
       "v031_peak_rss_mb": [
-        1891.64,
-        1891.96,
-        1889.77
+        1892.32,
+        1887.4,
+        1888.81
       ],
       "v032_wall_s": [
-        2.82,
-        2.87,
-        2.91
+        2.57,
+        2.51,
+        2.75
       ],
       "v032_peak_rss_mb": [
-        1894.47,
-        1889.25,
-        1890.92
+        1894.52,
+        1894.08,
+        1895.97
       ]
     },
     "zymo_alt_305": {
       "v031_wall_s": [
-        2.09,
-        2.12,
-        2.08
+        1.93,
+        1.99,
+        1.91
       ],
       "v031_peak_rss_mb": [
-        1736.72,
-        1740.38,
-        1738.38
+        1738.33,
+        1740.29,
+        1738.6
       ],
       "v032_wall_s": [
-        2.06,
-        2.06,
-        2.06
+        1.93,
+        2.03,
+        2.0
       ],
       "v032_peak_rss_mb": [
-        1739.29,
-        1738.96,
-        1740.66
+        1751.36,
+        1749.2,
+        1750.27
       ]
     },
     "zymo_alt_1005": {
       "v031_wall_s": [
-        2.57,
-        2.6,
-        2.6
+        2.75,
+        2.41,
+        2.44
       ],
       "v031_peak_rss_mb": [
-        5349.71,
-        5348.97,
-        5348.07
+        5349.88,
+        5350.18,
+        5352.17
       ],
       "v032_wall_s": [
-        2.67,
-        2.63,
-        2.69
+        2.45,
+        2.55,
+        2.58
       ],
       "v032_peak_rss_mb": [
-        5352.79,
-        5350.13,
-        5351.99
+        5362.17,
+        5361.26,
+        5360.48
       ]
     },
     "zymo_d6306_ont": {
       "v031_wall_s": [
-        2.17,
-        2.2,
-        2.15
+        2.04,
+        2.18,
+        1.95
       ],
       "v031_peak_rss_mb": [
-        1938.02,
-        1942.16,
-        1940.71
+        1945.44,
+        1938.72,
+        1940.04
       ],
       "v032_wall_s": [
-        2.3,
-        2.29,
-        2.29
+        2.15,
+        2.05,
+        2.11
       ],
       "v032_peak_rss_mb": [
-        1940.86,
-        1940.69,
-        1939.35
+        1971.26,
+        1974.8,
+        1975.1
       ]
     },
     "amr_kpneumo_kpc": {
       "v031_wall_s": [
-        1.58,
-        1.69,
-        1.61
+        1.47,
+        1.44,
+        1.56
       ],
       "v031_peak_rss_mb": [
-        1807.18,
-        1805.79,
-        1808.48
+        1805.55,
+        1803.13,
+        1808.43
       ],
       "v032_wall_s": [
-        1.7,
-        1.59,
-        1.68
+        1.57,
+        1.5,
+        1.72
       ],
       "v032_peak_rss_mb": [
-        1805.94,
-        1805.69,
-        1804.78
+        1829.3,
+        1828.88,
+        1829.91
       ]
     },
     "clin_spike_10": {
       "v031_wall_s": [
-        1.67,
-        1.62,
-        1.64
+        1.54,
+        1.42,
+        1.48
       ],
       "v031_peak_rss_mb": [
-        1420.42,
         1423.71,
-        1423.23
+        1423.35,
+        1423.71
       ],
       "v032_wall_s": [
-        1.69,
-        1.59,
-        1.68
+        1.46,
+        1.52,
+        1.59
       ],
       "v032_peak_rss_mb": [
-        1423.07,
-        1423.0,
-        1418.72
+        1431.62,
+        1432.23,
+        1431.57
       ]
     },
     "clin_spike_25": {
       "v031_wall_s": [
-        1.59,
-        1.62,
-        1.58
+        1.57,
+        1.67,
+        1.64
       ],
       "v031_peak_rss_mb": [
-        1620.4,
-        1619.12,
-        1618.71
+        1615.07,
+        1619.09,
+        1618.61
       ],
       "v032_wall_s": [
-        1.68,
-        1.58,
-        1.57
+        1.66,
+        1.65,
+        1.62
       ],
       "v032_peak_rss_mb": [
-        1615.96,
-        1615.79,
-        1618.57
+        1626.97,
+        1627.24,
+        1627.2
       ]
     },
     "clin_spike_100": {
       "v031_wall_s": [
-        1.64,
-        1.57,
-        1.69
+        1.6,
+        1.55,
+        1.42
       ],
       "v031_peak_rss_mb": [
-        1695.02,
-        1696.66,
-        1698.32
+        1698.57,
+        1698.17,
+        1697.79
       ],
       "v032_wall_s": [
-        1.59,
-        1.62,
-        1.6
+        1.63,
+        1.42,
+        1.33
       ],
       "v032_peak_rss_mb": [
-        1699.11,
-        1698.03,
-        1697.85
+        1706.16,
+        1706.05,
+        1704.35
       ]
     },
     "clin_spike_1000": {
       "v031_wall_s": [
-        1.7,
-        1.67,
-        1.72
+        1.57,
+        1.45,
+        1.55
       ],
       "v031_peak_rss_mb": [
-        1702.06,
-        1704.64,
-        1701.76
+        1701.93,
+        1701.7,
+        1697.55
       ],
       "v032_wall_s": [
-        1.68,
-        1.64,
-        1.73
+        1.51,
+        1.57,
+        1.55
       ],
       "v032_peak_rss_mb": [
-        1699.33,
-        1701.94,
-        1700.82
+        1708.37,
+        1710.91,
+        1712.67
       ]
     },
     "scale1005_spike25": {
       "v031_wall_s": [
-        1.73,
-        1.86,
-        1.69
+        1.62,
+        1.6,
+        1.61
       ],
       "v031_peak_rss_mb": [
-        3412.72,
-        3412.05,
-        3410.83
+        3412.82,
+        3412.29,
+        3414.14
       ],
       "v032_wall_s": [
-        1.9,
-        1.9,
-        1.78
+        1.61,
+        1.55,
+        1.59
       ],
       "v032_peak_rss_mb": [
-        3411.42,
-        3415.55,
-        3412.93
+        3419.78,
+        3419.41,
+        3423.84
       ]
     }
   },
@@ -2677,17 +3081,17 @@
     },
     "scale1005_v031": {
       "st_dev": 19,
-      "delta_mb": 2.0,
+      "delta_mb": 2.01,
       "size_bytes": 5455081488
     },
     "scale1005_v032": {
       "st_dev": 19,
-      "delta_mb": 2.0,
+      "delta_mb": 2.02,
       "size_bytes": 5455081488
     }
   },
   "retired_v030_cohort": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "mocks": {
       "atcc_msa1003_hifi_30k": {
         "tp": 18,
@@ -3053,7 +3457,7 @@
     }
   },
   "depth_ladders_37": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "salmonella_lso": {
       "30": {
         "reps": 5,
@@ -3235,7 +3639,7 @@
     }
   },
   "rising_depth_null": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "hg002_ilmn_pairs": {
       "1000": {
         "false_species": 0,
@@ -3290,7 +3694,7 @@
     }
   },
   "null_classes": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "structureless": {
       "1000": {
         "species_fp": 0,
@@ -3329,7 +3733,7 @@
     "mateswap_nist_diff_files": 0
   },
   "mapped_structureless_first40": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "n_genomes": 40,
     "seed": 4242,
     "sizes": {
@@ -3354,7 +3758,7 @@
     }
   },
   "mapped_structureless_all305": {
-    "binary_sha256": "e7001762849064d813025a6e743e37124bb25ff515b65ce9ba7f43883ce6465f",
+    "binary_sha256": "a0fb59b57e5866d05a4ca4861abc3b4157512dec89d96f6f2f5b598100ee45e2",
     "n_genomes": 269,
     "seed": 4242,
     "sizes": {
@@ -3457,22 +3861,22 @@
     "by_version_tie10": {
       "v031": {
         "csf_v1": {
-          "total": 93,
-          "same_species_ge095": 81,
+          "total": 95,
+          "same_species_ge095": 82,
           "same_species_lt095": 0,
-          "other_species_wins": 12,
+          "other_species_wins": 13,
           "undetermined": 0
         },
         "csf_v3": {
-          "total": 44,
-          "same_species_ge095": 39,
+          "total": 47,
+          "same_species_ge095": 41,
           "same_species_lt095": 0,
-          "other_species_wins": 5,
+          "other_species_wins": 6,
           "undetermined": 0
         },
         "patmg": {
-          "total": 14,
-          "same_species_ge095": 10,
+          "total": 16,
+          "same_species_ge095": 12,
           "same_species_lt095": 0,
           "other_species_wins": 4,
           "undetermined": 0
@@ -3505,24 +3909,24 @@
     "by_version_strict": {
       "v031": {
         "csf_v1": {
-          "total": 93,
-          "same_species_ge095": 73,
+          "total": 95,
+          "same_species_ge095": 74,
           "same_species_lt095": 0,
-          "other_species_wins": 20,
+          "other_species_wins": 21,
           "undetermined": 0
         },
         "csf_v3": {
-          "total": 44,
-          "same_species_ge095": 36,
+          "total": 47,
+          "same_species_ge095": 37,
           "same_species_lt095": 0,
-          "other_species_wins": 8,
+          "other_species_wins": 10,
           "undetermined": 0
         },
         "patmg": {
-          "total": 14,
-          "same_species_ge095": 10,
+          "total": 16,
+          "same_species_ge095": 11,
           "same_species_lt095": 0,
-          "other_species_wins": 4,
+          "other_species_wins": 5,
           "undetermined": 0
         }
       },

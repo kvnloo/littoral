@@ -90,7 +90,8 @@ def test_tsv_headers_pinned_and_canonical_flag(tmp_path: Path):
         "estimated_reads\testimated_ani\tq_value"
     )
     assert (od / "amr.tsv").read_text().splitlines()[0] == (
-        "gene_id\tgene_symbol\tcalled\tcoverage_frac\tmean_depth\testimated_reads\testimated_ani\tq_value"
+        "gene_id\tgene_symbol\tcalled\tcoverage_frac\tmean_depth\testimated_reads\testimated_ani\tq_value\t"
+        "host_species_taxid\thost_species_name\thost_linkage_reads\thost_posterior\tlinkage_class"
     )
 
 

@@ -1,12 +1,12 @@
-# LITTORAL v0.8.0 — Adversarial Constant-Cliff Audit (`C3`)
+# LITTORAL v0.9.0 — Adversarial Constant-Cliff Audit (`C3`)
 
-Verified single-binary sweep (`97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df7761b495876f14a`, Linux x86_64 GCC vendored `zlib-ng 2.3.3`) across **20 real/clinical/null/AMR/PacBio/rRNA inputs** (16 core clinical/mock/ladder/AMR inputs + PacBio `zymo_d6310_pacbio` + 3 real multi-copy bacterial M16/M23 rRNA operon amplicon fixtures: *E. coli* 16S, *S. enterica* 23S, *B. subtilis* 5 kb operon). Covers all **61** active statistical, alignment, host-filter, AMR, and build-time constants (`C01–C33` plus `OCC_NB_ARC_FRAC`).
+Verified single-binary sweep (`143ab22724db2c125e76dd09f635ef51be40daa8e6ad2482c4d7a595de9bd0f8`, Linux x86_64 GCC vendored `zlib-ng 2.3.3`) across **21 real/clinical/null/AMR/PacBio/rRNA/200kb-ultralong inputs** (16 core clinical/mock/ladder/AMR inputs + PacBio `zymo_d6310_pacbio` + 3 real multi-copy bacterial M16/M23 rRNA operon amplicon fixtures: *E. coli* 16S, *S. enterica* 23S, *B. subtilis* 5 kb operon + 1 synthetic 200 kb ultra-long fixture `UL200K_C3`). Covers all **61** active species/AMR-call constants (`C01–C33` plus `OCC_NB_ARC_FRAC`) plus **`e_max_host`** (`1 - AMR_MIN_ANI = 0.10`, AMR host-linkage off-host bleed ceiling) = **62 audited constants**.
 
-- **Open cliffs (`OPEN_CLIFF`):** **20** (unchanged vs. `v0.7.0`; `0` new cliffs introduced in `v0.8.0`; tracked honestly as open canonicalization targets).
-- **Harmless flat (`HARMLESS_FLAT`):** **36** (`0` species and `0` AMR flips across `0.5x`/`2x` perturbations on all 20 inputs — including `OCC_NB_ARC_FRAC`, `INTRA_REPEAT_BIN_PAD`, and `INTRA_REPEAT_FRAC` with real rRNA operons in the panel).
+- **Open cliffs (`OPEN_CLIFF`):** **21** (`20` species/AMR-call cliffs unchanged vs. `v0.8.0` + `1` AMR host-linkage off-host bleed ceiling `e_max_host = 0.10`; tracked honestly in `KEPT_CLIFFS.md` as open canonicalization targets).
+- **Harmless flat (`HARMLESS_FLAT`):** **36** (`0` species and `0` AMR flips across `0.5x`/`2x` perturbations on all 21 inputs — including `C32_OOA_TRIAL_CAP = 4096` exercised live on `UL200K_C3`, `OCC_NB_ARC_FRAC`, `INTRA_REPEAT_BIN_PAD`, and `INTRA_REPEAT_FRAC`).
 - **Declared CLI levels (`DECLARED_CLI_LEVEL`):** **2** (`ALPHA_FDR`, `ALPHA_RANK`).
 - **Taxonomic rank definitions (`RANK_DEFINITION`):** **3** (`SPECIES_ANI_CUTOFF`, `GENUS_ANI_CUTOFF`, `FAMILY_ANI_CUTOFF`).
-- **C++ literal census (`src/littoral/_native/`):** 282 distinct numeric literals (172 `constexpr`) scanned across C++ headers/sources (the unswept remainder being bit-packing shifts, format magic/header sizes, hash/CRC polynomials, and numerical convergence guards).
+- **C++ literal census (`src/littoral/_native/`):** 284 distinct numeric literals (173 `constexpr`) scanned across C++ headers/sources (the unswept remainder being bit-packing shifts, format magic/header sizes, hash/CRC polynomials, and numerical convergence guards).
 
 | Constant | File | Rebuild? | Low (`+sp/-sp/+amr/-amr`) | High (`+sp/-sp/+amr/-amr`) | Classification |
 |---|---|---|---:|---:|---|
@@ -16,7 +16,7 @@ Verified single-binary sweep (`97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df
 | `CHAIN_BASE_INDEL` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `AMR_MIN_DEPTH` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `TIE_QDLL_CUTOFF` | `profiler.hpp` | no | `+5/-0/+0/-0` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
-| `ALPHA_RANK` | `types.hpp` | no | `+0/-8/+0/-0` | `+9/-7/+0/-0` | **DECLARED_CLI_LEVEL** |
+| `ALPHA_RANK` | `types.hpp` | no | `+0/-9/+0/-0` | `+9/-6/+0/-0` | **DECLARED_CLI_LEVEL** |
 | `AMR_BUBBLE_TOL` | `profiler.hpp` | no | `+0/-0/+0/-1` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
 | `UNVERIFIED_Q_FLOOR_G` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `MAX_OCC_PER_AMR` | `types.hpp` | yes | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
@@ -26,7 +26,7 @@ Verified single-binary sweep (`97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df
 | `C15_HOST_SOFT_LOGP` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C24_LCA_GENUS_MAJ` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C33_ABUND_VAR_OFFSET` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
-| `MIN_LOG10_BF` | `types.hpp` | no | `+1/-0/+0/-0` | `+0/-10/+0/-0` | **OPEN_CLIFF** |
+| `MIN_LOG10_BF` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-10/+0/-0` | **OPEN_CLIFF** |
 | `MIN_UNIFORMITY_BEST` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-3/+0/-0` | **OPEN_CLIFF** |
 | `DTP_MIN_BULK_BINS` | `stats.hpp` | no | `+0/-0/+0/-0` | `+0/-1/+0/-0` | **OPEN_CLIFF** |
 | `PE_MAX_INSERT` | `types.hpp` | no | `+1/-0/+0/-0` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
@@ -42,7 +42,7 @@ Verified single-binary sweep (`97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df
 | `C17_UNVERIFIED_ERR` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C25_STRAIN_FRAC_FLOOR` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `MIN_UNIQUE_READS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-5/+0/-0` | **OPEN_CLIFF** |
-| `SPECIES_ANI_CUTOFF` | `types.hpp` | no | `+42/-0/+0/-0` | `+0/-52/+0/-0` | **RANK_DEFINITION** |
+| `SPECIES_ANI_CUTOFF` | `types.hpp` | no | `+41/-0/+0/-0` | `+0/-52/+0/-0` | **RANK_DEFINITION** |
 | `CHAIN_LOOKBACK` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `MAX_FRAG_CANDS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-2/+0/-0` | **OPEN_CLIFF** |
 | `AMR_MIN_READS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
@@ -71,3 +71,4 @@ Verified single-binary sweep (`97af177ee9ab7d6718ddb5a3fee3cc4ea972664b8c18f95df
 | `C15_HOST_SOFT_LLR` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C23_EFF_BIN_FLOOR` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C32_OOA_TRIAL_CAP` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
+| `e_max_host` (`1 - AMR_MIN_ANI`, standalone host-linkage sweep) | `profiler.hpp` | no | `D6300 bb2500 -13 (35 vs 48), core305 -12 (51 vs 63)` (`0.05`) | `D6300 bb2500 +13 (61 vs 48), core305 +13 (76 vs 63)` (`0.20`) | **OPEN_CLIFF** |

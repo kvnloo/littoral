@@ -146,18 +146,19 @@ struct ShRawKeyHash {
 // independently would push y4 / e4 toward 1 on ultra-long reads (more than 4096 eligible quarter-trials).
 inline void cap_ooa_evidence(uint64_t& y4, uint64_t& e4, uint64_t& nd) noexcept {
     constexpr uint64_t cap = 4096ULL;
+    // Preserve uncapped nd (raw eligible trials) so ooa_e2nd16_weight = e4^2 / nd_raw and
+    // var_bin = p*(1-p)*e2nd / se^2 stay exact for ultra-long reads above the 4096-quarter-trial cap.
+    (void)nd;
     if (e4 > cap) {
-        y4 = (y4 * cap) / e4;
-        nd = (nd * cap + e4 / 2ULL) / e4;
+        y4 = (y4 * cap + e4 / 2ULL) / e4;
         e4 = cap;
     }
     y4 = std::min(y4, e4);
 }
 
-inline uint64_t ooa_e2nd16_weight(uint64_t e4, uint64_t nd, bool is_pe) noexcept {
+inline uint64_t ooa_e2nd16_weight(uint64_t e4, uint64_t nd, bool /*is_pe*/) noexcept {
     const uint64_t ee = e4 * e4;
     if (e4 <= 4ULL || nd <= 1ULL) return ee;
-    if (!is_pe) return std::min<uint64_t>(ee, 4ULL * e4);
     return std::min<uint64_t>(ee, (ee + nd - 1ULL) / nd);
 }
 
@@ -448,6 +449,68 @@ struct AmrTOp {
     uint32_t off = 0;
     uint32_t len = 0;
     uint32_t frag_bases = 0;
+};
+
+// Per-fragment AMR target hit summary passed from run_tile_amr to classify_tile_main
+// (inline per-tile in MMAP mode; indexed by surviving-read ordinal in STREAM mode).
+struct AmrFragLink {
+    uint32_t a_off = 0;
+    uint32_t a_len = 0;
+    uint32_t q_lo[2] = {UINT32_MAX, UINT32_MAX};
+    uint32_t q_hi[2] = {0U, 0U};
+    uint32_t amr_seeds[2] = {0U, 0U};
+    uint8_t hits_gene_end = 0U;
+};
+
+struct StreamAmrLinkRec {
+    uint64_t surv_idx = 0;
+    AmrFragLink link{};
+};
+
+// Per-fragment (AMR allele set, strictly-flanking microbial species EC) linkage observation,
+// buffered per thread and reduced via exact associative integer sums on the main thread.
+struct AmrHostOp {
+    uint32_t a_off = 0;
+    uint32_t a_len = 0;
+    uint32_t sp_off = 0;
+    uint32_t sp_len = 0;
+    uint8_t link_flags = 0; // bit 0: same_read_flank, bit 1: mate_pair
+};
+
+struct AmrHostEcKey {
+    std::vector<uint32_t> amr_ids;
+    std::vector<std::pair<uint32_t, uint8_t>> sp_m;
+    bool operator==(const AmrHostEcKey& o) const noexcept {
+        return amr_ids == o.amr_ids && sp_m == o.sp_m;
+    }
+};
+
+struct AmrHostEcKeyHash {
+    size_t operator()(const AmrHostEcKey& k) const noexcept {
+        uint64_t h = 0x9e3779b97f4a7c15ULL;
+        for (uint32_t a : k.amr_ids) {
+            h = lit::splitmix64(h ^ (static_cast<uint64_t>(a) + 0x517cc1b727220a95ULL));
+        }
+        h = lit::splitmix64(h ^ 0x94d049bb133111ebULL);
+        for (const auto& kv : k.sp_m) {
+            h = lit::splitmix64(h ^ ((static_cast<uint64_t>(kv.first) << 8) | static_cast<uint64_t>(kv.second)));
+        }
+        return static_cast<size_t>(h);
+    }
+};
+
+struct AmrHostEcVal {
+    uint64_t count = 0;
+    uint64_t flank_count = 0;
+    uint64_t mate_count = 0;
+};
+
+struct FlankGenomeCand {
+    uint32_t g = 0;
+    uint32_t f_seeds = 0;
+    uint32_t f_elig = 0;
+    uint8_t lflags = 0;
+    double dll = 0.0;
 };
 
 
@@ -1749,6 +1812,8 @@ struct ThreadScratch {
     // Per-thread exact scalar counters (associative uint64_t).
     uint64_t n_reads_input = 0, n_bases_input = 0, n_reads_host = 0, n_reads_lc = 0;
     uint64_t n_reads_micro = 0, n_reads_uncls = 0;
+    uint64_t pe_both_sp = 0, pe_diff_sp = 0;
+    std::vector<uint64_t> pe_sp_cnt;
     uint64_t global_qerr_fp = 0, global_qerr_cnt = 0;
     uint64_t host_ooa_n = 0, host_ooa_y4 = 0, host_ooa_e4 = 0, host_ooa_nd = 0;
     uint64_t host_ooa_yy16 = 0, host_ooa_ye16 = 0, host_ooa_ee16 = 0, host_ooa_e2nd16 = 0;
@@ -1764,6 +1829,15 @@ struct ThreadScratch {
     std::vector<AmrTOp> amr_t_ops;
     std::vector<FragHit> amr_t_hits, amr_d_hits;
     std::vector<uint32_t> amr_key_tmp;
+    // Per-tile / per-batch AMR-host flanking linkage scratch & pending ops.
+    std::vector<uint32_t> tile_amr_alleles;
+    std::vector<std::pair<uint32_t, AmrFragLink>> p1_amr_links;
+    std::vector<uint32_t> p1_amr_alleles;
+    std::vector<AmrHostOp> amr_host_ops;
+    std::vector<uint32_t> amr_host_alleles;
+    std::vector<std::pair<uint32_t, uint8_t>> amr_host_sp_hits;
+    std::vector<FlankGenomeCand> tmp_flank_g;
+    std::vector<std::pair<uint32_t, uint8_t>> tmp_flank_sp;
     // Per-thread sketch/bin/shared-group buffers (flushed periodically & at loop end).
     FlatShGrpTable sh_grps;
     std::vector<SketchEv> sketch_events;
@@ -1826,6 +1900,14 @@ struct ThreadScratch {
         std::vector<AmrTOp>().swap(amr_t_ops);
         std::vector<FragHit>().swap(amr_t_hits);
         std::vector<FragHit>().swap(amr_d_hits);
+        std::vector<uint32_t>().swap(tile_amr_alleles);
+        std::vector<std::pair<uint32_t, AmrFragLink>>().swap(p1_amr_links);
+        std::vector<uint32_t>().swap(p1_amr_alleles);
+        std::vector<AmrHostOp>().swap(amr_host_ops);
+        std::vector<uint32_t>().swap(amr_host_alleles);
+        std::vector<std::pair<uint32_t, uint8_t>>().swap(amr_host_sp_hits);
+        std::vector<FlankGenomeCand>().swap(tmp_flank_g);
+        std::vector<std::pair<uint32_t, uint8_t>>().swap(tmp_flank_sp);
     }
 };
 
@@ -2105,6 +2187,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
     pdetail::FlatEcTable ec_map;
     std::unordered_map<pdetail::EcKey, std::pair<uint64_t, uint64_t>, pdetail::EcKeyHash> amr_ec_map;
+    std::unordered_map<pdetail::AmrHostEcKey, pdetail::AmrHostEcVal, pdetail::AmrHostEcKeyHash> amr_host_ec_map;
+    uint64_t pe_both_sp = 0, pe_diff_sp = 0;
+    std::vector<uint64_t> pe_sp_cnt(ns, 0ULL);
 
     uint64_t n_reads_input = 0;
     uint64_t n_bases_input = 0;
@@ -2685,7 +2770,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
                                        Anchor* a2_ptr, uint32_t a2_len,
                                        const std::vector<Syncmer>& s1v, const std::vector<uint8_t>& h1v,
                                        const std::vector<Syncmer>& s2v, const std::vector<uint8_t>& h2v,
-                                       pdetail::EmitInfo* out_emit) {
+                                       size_t d_ns1, size_t d_ns2,
+                                       pdetail::EmitInfo* out_emit,
+                                       const pdetail::AmrFragLink* amr_link,
+                                       const uint32_t* amr_link_alleles) {
         bool is_micro = false;
         if (a1_len > 0 || a2_len > 0) {
             // Order-invariant extraction of single-family target syncmers (sorted by query pos),
@@ -2751,6 +2839,209 @@ inline int profile_reads(const ProfileConfig& cfg) {
                                     &s1v, &h1v, &ts.cs1.tb_sync_idx,
                                     &s2v, &h2v, &ts.cs2.tb_sync_idx,
                                     &ts.hit_mark, &ts.hit_gen);
+
+            // Sample-calibrated PE cross-species chimera rate (strictly RC- and mate-swap-invariant;
+            // only counted when both mates have an unambiguous sole top-scoring target species).
+            if (is_pe && has_amr && !ts.cs1.chains.empty() && !ts.cs2.chains.empty()) {
+                auto sole_top_sp = [&](const std::vector<ReadChain>& cs) noexcept -> uint32_t {
+                    int32_t best_sc = -1;
+                    uint32_t best_sp = UINT32_MAX;
+                    bool tied = false;
+                    for (const auto& rc : cs) {
+                        if (entity_key_is_decoy(rc.entity_key) || rc.n_seeds < static_cast<uint32_t>(MIN_CHAIN_SEEDS)) continue;
+                        const uint32_t g = entity_key_id(rc.entity_key);
+                        if (g >= ng) continue;
+                        const uint32_t sp = idx.genomes[g].species_idx;
+                        if (rc.score > best_sc) {
+                            best_sc = rc.score;
+                            best_sp = sp;
+                            tied = false;
+                        } else if (rc.score == best_sc && sp != best_sp) {
+                            tied = true;
+                        }
+                    }
+                    return tied ? UINT32_MAX : best_sp;
+                };
+                const uint32_t sp1 = sole_top_sp(ts.cs1.chains);
+                if (sp1 != UINT32_MAX) {
+                    const uint32_t sp2 = sole_top_sp(ts.cs2.chains);
+                    if (sp2 != UINT32_MAX) {
+                        ts.pe_both_sp += 1ULL;
+                        if (ts.pe_sp_cnt.empty()) ts.pe_sp_cnt.assign(ns, 0ULL);
+                        ts.pe_sp_cnt[sp1] += 1ULL;
+                        ts.pe_sp_cnt[sp2] += 1ULL;
+                        const bool is_conc = (!ts.tmp_targets.empty() && ts.tmp_targets[0].concordant);
+                        if (sp1 != sp2 && !is_conc) ts.pe_diff_sp += 1ULL;
+                    }
+                }
+            }
+
+            // Joint single-pass AMR-host flanking/mate linkage (pure non-AMR anchors strictly
+            // K_MER-disjoint from AMR hit spans, or full non-AMR mate; RC- & mate-swap-invariant).
+            if (amr_link != nullptr && amr_link->a_len > 0U && amr_link_alleles != nullptr) {
+                const uint32_t lo0 = amr_link->q_lo[0], hi0 = amr_link->q_hi[0];
+                const uint32_t lo1 = amr_link->q_lo[1], hi1 = amr_link->q_hi[1];
+                uint32_t flank_elig_all = 0U, flank_elig_base = 0U;
+                auto count_flank_elig = [&](const std::vector<Syncmer>& sv, const std::vector<uint8_t>& hv,
+                                            uint32_t lo, uint32_t hi) noexcept {
+                    const bool chk_h = has_host && !hv.empty();
+                    const bool no_amr = (lo == UINT32_MAX);
+                    for (size_t u = 0; u < sv.size(); ++u) {
+                        if (chk_h && hv[u]) continue;
+                        if (!no_amr && !(sv[u].pos + static_cast<uint32_t>(K_MER) <= lo || sv[u].pos >= hi)) continue;
+                        ++flank_elig_all;
+                        if (sv[u].hash <= thresh_base) ++flank_elig_base;
+                    }
+                };
+                count_flank_elig(s1v, h1v, lo0, hi0);
+                if (is_pe) count_flank_elig(s2v, h2v, lo1, hi1);
+
+                if (flank_elig_all >= static_cast<uint32_t>(MIN_CHAIN_SEEDS)) {
+                    auto chain_flank_seeds = [](const ReadChain& rc, const ChainScratch& cs,
+                                                const std::vector<Syncmer>& sv,
+                                                uint32_t lo, uint32_t hi) noexcept -> uint32_t {
+                        if (lo == UINT32_MAX) return rc.n_seeds;
+                        if (rc.has_tb == 2U) {
+                            const uint32_t si = rc.tb_begin;
+                            if (si < sv.size()) {
+                                const uint32_t p = sv[si].pos;
+                                if (p + static_cast<uint32_t>(K_MER) <= lo || p >= hi) return 1U;
+                            }
+                            return 0U;
+                        }
+                        if (rc.has_tb == 1U && rc.tb_len > 0U) {
+                            uint32_t cnt = 0U;
+                            const uint32_t* ptr = cs.tb_sync_idx.data() + rc.tb_begin;
+                            for (uint32_t t = 0; t < rc.tb_len; ++t) {
+                                const uint32_t si = ptr[t];
+                                if (si < sv.size()) {
+                                    const uint32_t p = sv[si].pos;
+                                    if (p + static_cast<uint32_t>(K_MER) <= lo || p >= hi) ++cnt;
+                                }
+                            }
+                            return cnt;
+                        }
+                        return 0U;
+                    };
+
+                    ts.tmp_flank_g.clear();
+                    const auto& c1 = ts.cs1.chains;
+                    const auto& c2 = ts.cs2.chains;
+                    const size_t nc1 = c1.size(), nc2 = c2.size();
+                    size_t i1 = 0, i2 = 0;
+                    const uint8_t lf0 = (lo0 == UINT32_MAX) ? 2U : 1U;
+                    const uint8_t lf1 = (lo1 == UINT32_MAX) ? 2U : 1U;
+                    while (i1 < nc1 || i2 < nc2) {
+                        uint32_t ek = UINT32_MAX;
+                        if (i1 < nc1) ek = std::min(ek, c1[i1].entity_key);
+                        if (i2 < nc2) ek = std::min(ek, c2[i2].entity_key);
+                        size_t e1 = i1;
+                        while (e1 < nc1 && c1[e1].entity_key == ek) ++e1;
+                        size_t e2 = i2;
+                        while (e2 < nc2 && c2[e2].entity_key == ek) ++e2;
+                        if (!entity_key_is_decoy(ek)) {
+                            const uint32_t g = entity_key_id(ek);
+                            if (g < ng) {
+                                uint32_t f1_arr[2] = {0U, 0U};
+                                uint32_t f2_arr[2] = {0U, 0U};
+                                uint32_t best1 = 0U, best2 = 0U;
+                                for (size_t a = i1; a < e1; ++a) {
+                                    const uint32_t fs = chain_flank_seeds(c1[a], ts.cs1, s1v, lo0, hi0);
+                                    if (a - i1 < 2U) f1_arr[a - i1] = fs;
+                                    if (fs > best1) best1 = fs;
+                                }
+                                for (size_t b = i2; b < e2; ++b) {
+                                    const uint32_t fs = chain_flank_seeds(c2[b], ts.cs2, s2v, lo1, hi1);
+                                    if (b - i2 < 2U) f2_arr[b - i2] = fs;
+                                    if (fs > best2) best2 = fs;
+                                }
+                                uint32_t best_conc = 0U;
+                                if (is_pe && best1 > 0U && best2 > 0U) {
+                                    for (size_t a = i1; a < e1; ++a) {
+                                        const uint32_t fa = (a - i1 < 2U) ? f1_arr[a - i1] : chain_flank_seeds(c1[a], ts.cs1, s1v, lo0, hi0);
+                                        if (fa == 0U) continue;
+                                        for (size_t b = i2; b < e2; ++b) {
+                                            const uint32_t fb_s = (b - i2 < 2U) ? f2_arr[b - i2] : chain_flank_seeds(c2[b], ts.cs2, s2v, lo1, hi1);
+                                            if (fb_s == 0U) continue;
+                                            if (is_concordant_fr(c1[a], c2[b])) {
+                                                if (fa + fb_s > best_conc) best_conc = fa + fb_s;
+                                            }
+                                        }
+                                    }
+                                }
+                                // If the AMR chain does not reach either gene boundary (interior pure-mate link),
+                                // require the AMR mate to be AMR-dominated (amr_seeds > non-AMR flanking seeds on that mate),
+                                // rejecting 2-seed homologous domain collisions inside non-AMR microbial reads.
+                                bool mate_amr_ok = true;
+                                if (amr_link->hits_gene_end == 0U) {
+                                    if (lo0 != UINT32_MAX && best1 >= amr_link->amr_seeds[0]) mate_amr_ok = false;
+                                    if (lo1 != UINT32_MAX && best2 >= amr_link->amr_seeds[1]) mate_amr_ok = false;
+                                }
+                                const uint32_t f_tot = mate_amr_ok ? std::max(best_conc, std::max(best1, best2)) : 0U;
+                                if (f_tot >= static_cast<uint32_t>(MIN_CHAIN_SEEDS)) {
+                                    uint8_t lflags = 0U;
+                                    if (f_tot == best_conc && best_conc > 0U) lflags = static_cast<uint8_t>(lf0 | lf1);
+                                    else if (best1 > best2) lflags = lf0;
+                                    else if (best2 > best1) lflags = lf1;
+                                    else lflags = static_cast<uint8_t>(lf0 | lf1);
+                                    uint32_t eg = is_dense[g] ? flank_elig_all : flank_elig_base;
+                                    if (eg < f_tot) eg = f_tot;
+                                    ts.tmp_flank_g.push_back({g, f_tot, eg, lflags, 0.0});
+                                }
+                            }
+                        }
+                        i1 = e1;
+                        i2 = e2;
+                    }
+
+                    if (!ts.tmp_flank_g.empty()) {
+                        double best_p = 0.0;
+                        uint32_t min_elig = UINT32_MAX;
+                        for (const auto& fc : ts.tmp_flank_g) {
+                            const double ph = (static_cast<double>(fc.f_seeds) + 0.5) / (static_cast<double>(fc.f_elig) + 1.0);
+                            if (ph > best_p) best_p = ph;
+                            if (fc.f_elig < min_elig) min_elig = fc.f_elig;
+                        }
+                        const double e_ref = static_cast<double>(std::max<uint32_t>(1U, min_elig));
+                        double max_dll = -1e30;
+                        for (auto& fc : ts.tmp_flank_g) {
+                            fc.dll = compute_rel_ll(fc.f_seeds, fc.f_elig, best_p, e_ref);
+                            if (fc.dll > max_dll) max_dll = fc.dll;
+                        }
+                        ts.tmp_flank_sp.clear();
+                        uint8_t comb_lflags = 0U;
+                        for (const auto& fc : ts.tmp_flank_g) {
+                            const double rel = fc.dll - max_dll;
+                            if (rel >= -MAX_DLL_KEEP) {
+                                const int qd = static_cast<int>(std::llround(-rel * 4.0));
+                                const uint8_t q_dll = static_cast<uint8_t>(std::clamp(qd, 0, static_cast<int>(MAX_QDLL)));
+                                const uint32_t sp = idx.genomes[fc.g].species_idx;
+                                ts.tmp_flank_sp.emplace_back(sp, q_dll);
+                                if (q_dll <= 4U) comb_lflags |= fc.lflags;
+                            }
+                        }
+                        if (!ts.tmp_flank_sp.empty()) {
+                            std::sort(ts.tmp_flank_sp.begin(), ts.tmp_flank_sp.end());
+                            size_t w_sp = 0;
+                            for (size_t r_sp = 0; r_sp < ts.tmp_flank_sp.size(); ++r_sp) {
+                                if (w_sp == 0 || ts.tmp_flank_sp[r_sp].first != ts.tmp_flank_sp[w_sp - 1].first) {
+                                    ts.tmp_flank_sp[w_sp++] = ts.tmp_flank_sp[r_sp];
+                                }
+                            }
+                            ts.tmp_flank_sp.resize(w_sp);
+                            const uint32_t a_off = static_cast<uint32_t>(ts.amr_host_alleles.size());
+                            ts.amr_host_alleles.insert(ts.amr_host_alleles.end(),
+                                                       amr_link_alleles + amr_link->a_off,
+                                                       amr_link_alleles + amr_link->a_off + amr_link->a_len);
+                            const uint32_t sp_off = static_cast<uint32_t>(ts.amr_host_sp_hits.size());
+                            ts.amr_host_sp_hits.insert(ts.amr_host_sp_hits.end(),
+                                                       ts.tmp_flank_sp.begin(), ts.tmp_flank_sp.end());
+                            ts.amr_host_ops.push_back({a_off, amr_link->a_len, sp_off,
+                                                       static_cast<uint32_t>(w_sp), comb_lflags});
+                        }
+                    }
+                }
+            }
 
             // Read-level chimeric-fragment filter (exact RC- and mate-swap-invariant):
             // reject fragments where K_MER-disjoint single-family syncmers from other families
@@ -3006,14 +3297,14 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     uint16_t mb = static_cast<uint16_t>(std::min<uint32_t>(h.mid_bin, idx.genomes[best_g].n_bins_total - 1));
                     uint8_t d_irep = 0U;
                     if (h.concordant) {
-                        const uint8_t r1_rep = compute_chain_intra_repeat(a1_ptr, a1_len, s1v.size(), ts.cs1.chains[h.c1_idx], ts.cs1);
+                        const uint8_t r1_rep = compute_chain_intra_repeat(a1_ptr, a1_len, d_ns1, ts.cs1.chains[h.c1_idx], ts.cs1);
                         if (r1_rep) {
-                            d_irep = compute_chain_intra_repeat(a2_ptr, a2_len, s2v.size(), ts.cs2.chains[h.c2_idx], ts.cs2);
+                            d_irep = compute_chain_intra_repeat(a2_ptr, a2_len, d_ns2, ts.cs2.chains[h.c2_idx], ts.cs2);
                         }
                     } else if (h.pick_is_r1) {
-                        d_irep = compute_chain_intra_repeat(a1_ptr, a1_len, s1v.size(), ts.cs1.chains[h.c1_idx], ts.cs1);
+                        d_irep = compute_chain_intra_repeat(a1_ptr, a1_len, d_ns1, ts.cs1.chains[h.c1_idx], ts.cs1);
                     } else {
-                        d_irep = compute_chain_intra_repeat(a2_ptr, a2_len, s2v.size(), ts.cs2.chains[h.c2_idx], ts.cs2);
+                        d_irep = compute_chain_intra_repeat(a2_ptr, a2_len, d_ns2, ts.cs2.chains[h.c2_idx], ts.cs2);
                     }
                     uint16_t dflags = d_irep ? 4U : 12U;
                     ts.g_bits[best_g % nw_u].push_back({best_g, dslot, static_cast<uint16_t>(mb | (dflags << 12))});
@@ -3161,6 +3452,25 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 }
                 ts.amr_d_hits.clear();
             }
+            if (!ts.amr_host_ops.empty()) {
+                pdetail::AmrHostEcKey hkey;
+                for (const auto& op : ts.amr_host_ops) {
+                    hkey.amr_ids.assign(ts.amr_host_alleles.begin() + op.a_off,
+                                        ts.amr_host_alleles.begin() + op.a_off + op.a_len);
+                    std::sort(hkey.amr_ids.begin(), hkey.amr_ids.end());
+                    hkey.amr_ids.erase(std::unique(hkey.amr_ids.begin(), hkey.amr_ids.end()), hkey.amr_ids.end());
+                    if (hkey.amr_ids.empty()) continue;
+                    hkey.sp_m.assign(ts.amr_host_sp_hits.begin() + op.sp_off,
+                                     ts.amr_host_sp_hits.begin() + op.sp_off + op.sp_len);
+                    auto& hv = amr_host_ec_map[hkey];
+                    hv.count += 1ULL;
+                    if (op.link_flags & 1U) hv.flank_count += 1ULL;
+                    if (op.link_flags & 2U) hv.mate_count += 1ULL;
+                }
+                ts.amr_host_ops.clear();
+                ts.amr_host_alleles.clear();
+                ts.amr_host_sp_hits.clear();
+            }
             if (ts.anc_pool.capacity() > 131072U) std::vector<Anchor>().swap(ts.anc_pool);
             if (ts.cs1.chains.capacity() > 8192U) ts.cs1 = ChainScratch{};
             if (ts.cs2.chains.capacity() > 8192U) ts.cs2 = ChainScratch{};
@@ -3237,6 +3547,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
         uint64_t frag_qfp[pdetail::CLS_TILE] = {0};
         uint32_t max_q[pdetail::CLS_TILE * 2] = {0};
         uint32_t anc_off[pdetail::CLS_TILE * 2 + 1]{};
+        uint32_t qd_nsync[pdetail::CLS_TILE * 2] = {0};
+        uint32_t amr_link_mask = 0U;
+        pdetail::AmrFragLink amr_link[pdetail::CLS_TILE]{};
         bool any_micro = false;
     };
 
@@ -3408,13 +3721,14 @@ inline int profile_reads(const ProfileConfig& cfg) {
     };
 
     // Single copy of tile RadixQueryItem construction (forward + optional query-side complemented decoys).
-    auto build_tile_rq = [&](pdetail::ThreadScratch& ts, const TileState& st,
+    auto build_tile_rq = [&](pdetail::ThreadScratch& ts, TileState& st,
                              const lit::SeqArena& a1, const lit::SeqArena* pa2,
                              size_t i0, size_t tk, bool include_qdecoy) {
         ts.rq.clear();
         auto push_mate = [&](uint8_t mslot, const std::vector<Syncmer>& sv,
                              const std::vector<uint8_t>& hv, std::string_view seq_v,
                              std::vector<Syncmer>& ctmp, std::vector<uint8_t>& chtmp) {
+            st.qd_nsync[mslot] = 0U;
             for (size_t si = 0; si < sv.size(); ++si) {
                 if (has_host && hv[si]) continue;
                 const uint32_t sidx = (si < UINT32_MAX) ? static_cast<uint32_t>(si) : UINT32_MAX;
@@ -3423,9 +3737,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
             if (include_qdecoy && use_qdecoy) {
                 extract_open_syncmers_complemented(seq_v.data(), seq_v.size(), ctmp);
                 if (has_host) mirror_host_mask_to_comp(sv, hv, ctmp, chtmp);
+                st.qd_nsync[mslot] = static_cast<uint32_t>(std::min<size_t>(ctmp.size(), static_cast<size_t>(UINT32_MAX - 1U)));
                 for (size_t ci = 0; ci < ctmp.size(); ++ci) {
                     if (has_host && chtmp[ci]) continue;
-                    ts.rq.push_back({ctmp[ci].hash, 0, 0, 0, ctmp[ci].pos, UINT32_MAX, ctmp[ci].is_rev, mslot, 1U});
+                    const uint32_t cidx = (ci < UINT32_MAX) ? static_cast<uint32_t>(ci) : UINT32_MAX;
+                    ts.rq.push_back({ctmp[ci].hash, 0, 0, 0, ctmp[ci].pos, cidx, ctmp[ci].is_rev, mslot, 1U});
                 }
             }
         };
@@ -3441,7 +3757,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
     };
 
     // Single copy of tile AMR lookup, chaining, and accumulation.
-    auto run_tile_amr = [&](pdetail::ThreadScratch& ts, TileState& st, size_t tk) {
+    auto run_tile_amr = [&](pdetail::ThreadScratch& ts, TileState& st, size_t tk,
+                            size_t i0, bool stream_pass1) {
+        ts.tile_amr_alleles.clear();
+        st.amr_link_mask = 0U;
         const uint64_t amr_dirty = execute_batched_radix_gather(
             ts.rq, st.max_q, tk * 2, ts.anc_pool, st.anc_off, idx.amr_tbl, ts.hit_idx, ts.hit_val);
         if (amr_dirty == 0ULL) return;
@@ -3449,14 +3768,17 @@ inline int profile_reads(const ProfileConfig& cfg) {
         for (size_t k = 0; k < tk; ++k) {
             const uint64_t pair_bits = (amr_dirty >> (k * 2)) & 3ULL;
             if (pair_bits == 0ULL) continue;
+            uint32_t o1 = 0U, l1 = 0U, o2 = 0U, l2 = 0U;
             if (pair_bits & 1ULL) {
-                const uint32_t o1 = st.anc_off[k * 2], l1 = st.anc_off[k * 2 + 1] - o1;
+                o1 = st.anc_off[k * 2];
+                l1 = st.anc_off[k * 2 + 1] - o1;
                 chain_read_anchors_span(ts.cs1, ts.anc_pool.data() + o1, l1, ts.s1[k], nullptr, na, idx.amr_tbl.key_shift);
             } else {
                 ts.cs1.chains.clear();
             }
             if (pair_bits & 2ULL) {
-                const uint32_t o2 = st.anc_off[k * 2 + 1], l2 = st.anc_off[k * 2 + 2] - o2;
+                o2 = st.anc_off[k * 2 + 1];
+                l2 = st.anc_off[k * 2 + 2] - o2;
                 chain_read_anchors_span(ts.cs2, ts.anc_pool.data() + o2, l2, ts.s2[k], nullptr, na, idx.amr_tbl.key_shift);
             } else {
                 ts.cs2.chains.clear();
@@ -3469,6 +3791,56 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 const uint32_t off = static_cast<uint32_t>(ts.amr_t_hits.size());
                 ts.amr_t_hits.insert(ts.amr_t_hits.end(), ts.tmp_amr_t.begin(), ts.tmp_amr_t.end());
                 ts.amr_t_ops.push_back({off, static_cast<uint32_t>(ts.tmp_amr_t.size()), st.frag_bp[k]});
+                if (has_main) {
+                    pdetail::AmrFragLink fl{};
+                    auto scan_span = [](const Anchor* ap, uint32_t len, const std::vector<Syncmer>& sv,
+                                        uint32_t& qlo, uint32_t& qhi) noexcept {
+                        for (uint32_t u = 0; u < len; ++u) {
+                            if (anchor_is_decoy(ap[u].key)) continue;
+                            const uint32_t si = ap[u].sync_idx;
+                            if (si < sv.size()) {
+                                const uint32_t pos = sv[si].pos;
+                                if (pos < qlo) qlo = pos;
+                                const uint32_t pend = pos + static_cast<uint32_t>(K_MER);
+                                if (pend > qhi) qhi = pend;
+                            }
+                        }
+                    };
+                    if (l1 > 0U) scan_span(ts.anc_pool.data() + o1, l1, ts.s1[k], fl.q_lo[0], fl.q_hi[0]);
+                    if (l2 > 0U) scan_span(ts.anc_pool.data() + o2, l2, ts.s2[k], fl.q_lo[1], fl.q_hi[1]);
+                    // Physical boundary/mate linkage criterion (RC- and mate-swap-invariant):
+                    // either one mate carries AMR and the other mate carries zero AMR anchors (pure mate-pair),
+                    // or the AMR chain reaches a 5'/3' boundary bin of the AMR allele (same-read boundary/spanning).
+                    const auto& h_top = ts.tmp_amr_t[0];
+                    if (h_top.c1_idx >= 0 && static_cast<size_t>(h_top.c1_idx) < ts.cs1.chains.size()) {
+                        fl.amr_seeds[0] = ts.cs1.chains[static_cast<size_t>(h_top.c1_idx)].n_seeds;
+                    }
+                    if (h_top.c2_idx >= 0 && static_cast<size_t>(h_top.c2_idx) < ts.cs2.chains.size()) {
+                        fl.amr_seeds[1] = ts.cs2.chains[static_cast<size_t>(h_top.c2_idx)].n_seeds;
+                    }
+                    const bool is_pure_mate = is_pe && ((fl.q_lo[0] == UINT32_MAX) != (fl.q_lo[1] == UINT32_MAX));
+                    auto& dst_pool = stream_pass1 ? ts.p1_amr_alleles : ts.tile_amr_alleles;
+                    fl.a_off = static_cast<uint32_t>(dst_pool.size());
+                    for (const auto& h : ts.tmp_amr_t) {
+                        if (h.q_dll > 1U) break;
+                        if (h.entity_id >= na) continue;
+                        const uint32_t nb = idx.amr[h.entity_id].n_bins_total;
+                        const uint32_t span_bins = (h.end_bin >= h.start_bin) ? (h.end_bin - h.start_bin + 1U) : 0U;
+                        const bool spans_gene = static_cast<double>(span_bins) >= AMR_MIN_COV_FRAC * static_cast<double>(nb);
+                        const bool hits_end = (h.start_bin == 0U || h.end_bin + 1U >= nb || spans_gene);
+                        if (hits_end) fl.hits_gene_end = 1U;
+                        if (is_pure_mate || hits_end) dst_pool.push_back(h.entity_id);
+                    }
+                    fl.a_len = static_cast<uint32_t>(dst_pool.size()) - fl.a_off;
+                    if (fl.a_len > 0U) {
+                        if (stream_pass1) {
+                            ts.p1_amr_links.emplace_back(static_cast<uint32_t>(i0 + k), fl);
+                        } else {
+                            st.amr_link[k] = fl;
+                            st.amr_link_mask |= (1U << k);
+                        }
+                    }
+                }
             }
             if (!ts.tmp_amr_d.empty()) ts.amr_d_hits.push_back(ts.tmp_amr_d[0]);
         }
@@ -3476,7 +3848,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
     // Single copy of main-table radix lookup + fragment chaining & accumulation (used by BOTH MMAP and STREAM Pass 3).
     auto classify_tile_main = [&](pdetail::ThreadScratch& ts, TileState& st,
-                                  size_t i0, size_t tk, const RadixTableView& tbl, bool rq_ready) {
+                                  size_t i0, size_t tk, const RadixTableView& tbl, bool rq_ready,
+                                  const uint32_t* amr_link_alleles) {
         uint64_t dirty = 0ULL;
         if (rq_ready && tbl.valid) {
             dirty = execute_batched_radix_gather(
@@ -3489,12 +3862,16 @@ inline int profile_reads(const ProfileConfig& cfg) {
             const uint32_t l1 = (pb & 1ULL) ? (st.anc_off[k * 2 + 1] - o1) : 0U;
             const uint32_t o2 = (pb & 2ULL) ? st.anc_off[k * 2 + 1] : 0U;
             const uint32_t l2 = (pb & 2ULL) ? (st.anc_off[k * 2 + 2] - o2) : 0U;
+            const pdetail::AmrFragLink* al = ((st.amr_link_mask & (1U << k)) != 0U) ? &st.amr_link[k] : nullptr;
             accumulate_chained_frag(ts, nw_u, st.frag_bp[k], st.frag_nq[k], st.frag_qfp[k],
                                     st.hh[k], st.he[k], st.elig_all[k], st.elig_base[k], st.rlen1[k], st.rlen2[k],
                                     (l1 > 0U) ? (ts.anc_pool.data() + o1) : nullptr, l1,
                                     (l2 > 0U) ? (ts.anc_pool.data() + o2) : nullptr, l2,
                                     ts.s1[k], ts.h1[k], ts.s2[k], ts.h2[k],
-                                    need_emit ? &slot_emit[i0 + k] : nullptr);
+                                    use_qdecoy ? static_cast<size_t>(st.qd_nsync[k * 2]) : ts.s1[k].size(),
+                                    use_qdecoy ? static_cast<size_t>(st.qd_nsync[k * 2 + 1]) : ts.s2[k].size(),
+                                    need_emit ? &slot_emit[i0 + k] : nullptr,
+                                    al, amr_link_alleles);
         }
     };
 
@@ -3556,8 +3933,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     });
                     const bool rq_ready = st.any_micro && (has_main || has_amr);
                     if (rq_ready) build_tile_rq(ts, st, a1, pa2, i0, tk, true);
-                    classify_tile_main(ts, st, i0, tk, idx.main_tbl, rq_ready && has_main);
-                    if (rq_ready && has_amr) run_tile_amr(ts, st, tk);
+                    if (rq_ready && has_amr) run_tile_amr(ts, st, tk, i0, false);
+                    classify_tile_main(ts, st, i0, tk, idx.main_tbl, rq_ready && has_main,
+                                       ts.tile_amr_alleles.empty() ? nullptr : ts.tile_amr_alleles.data());
                 }
 
                 #ifdef _OPENMP
@@ -3624,6 +4002,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
         std::vector<uint8_t> p1_tag;
         std::vector<uint32_t> surv_host_off;
         std::vector<uint32_t> surv_host_pos;
+        std::vector<pdetail::StreamAmrLinkRec> stream_amr_links;
+        std::vector<uint32_t> stream_amr_alleles;
+        uint64_t p1_surv_cursor = 0ULL;
 
         std::vector<uint8_t> b_tag(batch_cap, static_cast<uint8_t>(pdetail::FC_UNCLASSIFIED));
         std::vector<std::vector<uint32_t>> b_hpos(batch_cap);
@@ -3674,7 +4055,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     });
                     if (st.any_micro && has_amr) {
                         build_tile_rq(ts, st, a1, pa2, i0, tk, false);
-                        run_tile_amr(ts, st, tk);
+                        run_tile_amr(ts, st, tk, i0, true);
                     }
                     if (st.any_micro) {
                         auto push_key = [&](uint64_t h) {
@@ -3740,6 +4121,45 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
             release_batch(async_r1, async_r2, sync_a1, sync_a2, cur_buf);
             drain_amr_and_flush_scratch();
+
+            if (has_amr && has_main) {
+                struct BatchAmrLink { uint32_t bi; uint32_t tid; pdetail::AmrFragLink fl; };
+                std::vector<BatchAmrLink> bl;
+                for (int t = 0; t < nworkers; ++t) {
+                    const auto& pl = tscratch[static_cast<size_t>(t)].p1_amr_links;
+                    for (const auto& item : pl) bl.push_back({item.first, static_cast<uint32_t>(t), item.second});
+                }
+                if (!bl.empty()) {
+                    std::sort(bl.begin(), bl.end(), [](const BatchAmrLink& a, const BatchAmrLink& b) {
+                        return a.bi < b.bi;
+                    });
+                    size_t bp = 0;
+                    for (size_t i = 0; i < got1; ++i) {
+                        if (b_tag[i] >= TAG_SURV_NOHOST) {
+                            while (bp < bl.size() && bl[bp].bi < static_cast<uint32_t>(i)) ++bp;
+                            if (bp < bl.size() && bl[bp].bi == static_cast<uint32_t>(i)) {
+                                const auto& rec = bl[bp++];
+                                const auto& src_al = tscratch[rec.tid].p1_amr_alleles;
+                                pdetail::AmrFragLink fl_copy = rec.fl;
+                                fl_copy.a_off = static_cast<uint32_t>(stream_amr_alleles.size());
+                                stream_amr_alleles.insert(stream_amr_alleles.end(),
+                                                          src_al.begin() + rec.fl.a_off,
+                                                          src_al.begin() + rec.fl.a_off + rec.fl.a_len);
+                                stream_amr_links.push_back({p1_surv_cursor, fl_copy});
+                            }
+                            ++p1_surv_cursor;
+                        }
+                    }
+                    for (int t = 0; t < nworkers; ++t) {
+                        tscratch[static_cast<size_t>(t)].p1_amr_links.clear();
+                        tscratch[static_cast<size_t>(t)].p1_amr_alleles.clear();
+                    }
+                } else {
+                    for (size_t i = 0; i < got1; ++i) {
+                        if (b_tag[i] >= TAG_SURV_NOHOST) ++p1_surv_cursor;
+                    }
+                }
+            }
 
             p1_tag.insert(p1_tag.end(), b_tag.begin(), b_tag.begin() + static_cast<ptrdiff_t>(got1));
             if (has_host) {
@@ -4130,9 +4550,12 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
             std::vector<uint8_t> fifo_tags;
             std::vector<uint32_t> batch_h2i(batch_cap, UINT32_MAX);
+            std::vector<uint32_t> batch_amr_li(stream_amr_links.empty() ? 0U : batch_cap, UINT32_MAX);
             std::string safe_nm;
             size_t read_cursor = 0;
             size_t h2_cursor = 0;
+            uint64_t p3_surv_cursor = 0ULL;
+            size_t stream_amr_cursor = 0;
             int p3_buf = 0;
             while (true) {
                 const lit::SeqArena* pa1 = nullptr;
@@ -4174,6 +4597,21 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 if (has_host) {
                     for (size_t i = 0; i < got1; ++i) {
                         batch_h2i[i] = (batch_tags[i] == TAG_SURV_HASHOST) ? static_cast<uint32_t>(h2_cursor++) : UINT32_MAX;
+                    }
+                }
+                if (!stream_amr_links.empty()) {
+                    for (size_t i = 0; i < got1; ++i) {
+                        if (batch_tags[i] >= TAG_SURV_NOHOST) {
+                            const uint64_t sidx = p3_surv_cursor++;
+                            if (stream_amr_cursor < stream_amr_links.size() &&
+                                stream_amr_links[stream_amr_cursor].surv_idx == sidx) {
+                                batch_amr_li[i] = static_cast<uint32_t>(stream_amr_cursor++);
+                            } else {
+                                batch_amr_li[i] = UINT32_MAX;
+                            }
+                        } else {
+                            batch_amr_li[i] = UINT32_MAX;
+                        }
                     }
                 }
                 const lit::SeqArena& a1 = *pa1;
@@ -4254,10 +4692,15 @@ inline int profile_reads(const ProfileConfig& cfg) {
                             }
                             st.alive[k] = 1;
                             st.any_micro = true;
+                            if (!batch_amr_li.empty() && batch_amr_li[i] != UINT32_MAX) {
+                                st.amr_link[k] = stream_amr_links[batch_amr_li[i]].link;
+                                st.amr_link_mask |= (1U << k);
+                            }
                         }
                         const bool rq_ready = st.any_micro && proj_tbl.valid;
                         if (rq_ready) build_tile_rq(ts, st, a1, pa2, i0, tk, true);
-                        classify_tile_main(ts, st, i0, tk, proj_tbl, rq_ready);
+                        classify_tile_main(ts, st, i0, tk, proj_tbl, rq_ready,
+                                           stream_amr_alleles.empty() ? nullptr : stream_amr_alleles.data());
                     }
 
                     #ifdef _OPENMP
@@ -4311,6 +4754,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
         std::vector<uint8_t>().swap(p1_tag);
         std::vector<uint32_t>().swap(surv_host_off);
         std::vector<uint32_t>().swap(surv_host_pos);
+        std::vector<pdetail::StreamAmrLinkRec>().swap(stream_amr_links);
+        std::vector<uint32_t>().swap(stream_amr_alleles);
         std::vector<pdetail::EmitInfo>().swap(slot_emit);
         gz_grid1.clear();
         gz_grid2.clear();
@@ -4364,6 +4809,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
         n_reads_lc += ts.n_reads_lc;
         n_reads_micro += ts.n_reads_micro;
         n_reads_uncls += ts.n_reads_uncls;
+        pe_both_sp += ts.pe_both_sp;
+        pe_diff_sp += ts.pe_diff_sp;
+        if (!ts.pe_sp_cnt.empty()) {
+            for (uint32_t s = 0; s < ns; ++s) pe_sp_cnt[s] += ts.pe_sp_cnt[s];
+        }
         host_ooa_n += ts.host_ooa_n;
         host_ooa_y4 += ts.host_ooa_y4;
         host_ooa_e4 += ts.host_ooa_e4;
@@ -4649,10 +5099,14 @@ inline int profile_reads(const ProfileConfig& cfg) {
         const double p_obs = std::clamp(sy / se, 0.0, 1.0);
         const double rss = std::max(0.0, syy - 2.0 * p_obs * sye + p_obs * p_obs * see);
         const double var_sand = (static_cast<double>(host_ooa_n) / static_cast<double>(host_ooa_n - 1ULL)) * rss / (se * se);
-        const double n_tr = static_cast<double>(host_ooa_nd);
         const double h_e2nd = (host_ooa_e2nd16 > 0ULL) ? (0.0625 * static_cast<double>(host_ooa_e2nd16)) : se;
+        const double n_tr = (host_ooa_e2nd16 > 0ULL && h_e2nd > 0.0)
+            ? std::max(1.0, (se * se) / h_e2nd)
+            : static_cast<double>(host_ooa_nd);
         const double host_dlogp_cand = ooa_jensen_dlogp(p_obs, rss, see, h_e2nd, host_ooa_n, 1.0, z_jensen);
-        const double var_bin = p_obs * (1.0 - p_obs) / n_tr;
+        const double var_bin = (host_ooa_e2nd16 > 0ULL)
+            ? (p_obs * (1.0 - p_obs) * h_e2nd / (se * se))
+            : (p_obs * (1.0 - p_obs) / n_tr);
         const double var_p_raw = std::max(var_sand, var_bin);
         const double n_eff = (p_obs > 0.0 && p_obs < 1.0 && var_p_raw > 0.0)
             ? std::clamp(p_obs * (1.0 - p_obs) / var_p_raw, 1.0, n_tr)
@@ -5510,7 +5964,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
         if (!std::isfinite(b_cov) || b_cov <= 0.0) continue;
         double p_obs = static_cast<double>(bc.n_nz) / static_cast<double>(bc.n_slots);
         double occ_cons = std::min(1.0, p_obs / std::max(1e-9, c_jack));
-        double se_ooa_rel = (g_ooa_e4[bg] > 0) ? std::sqrt((1.0 - p_ooa) / std::max(1.0, p_ooa * static_cast<double>(g_ooa_nd[bg] > 0 ? g_ooa_nd[bg] : g_ooa_e4[bg] / 4ULL))) : 0.0;
+        double se_ooa_e = 0.25 * static_cast<double>(g_ooa_e4[bg]);
+        double n_tr_ht = (g_ooa_e2nd16[bg] > 0ULL && se_ooa_e > 0.0)
+            ? std::max(1.0, (se_ooa_e * se_ooa_e) / (0.0625 * static_cast<double>(g_ooa_e2nd16[bg])))
+            : static_cast<double>(g_ooa_nd[bg] > 0 ? g_ooa_nd[bg] : g_ooa_e4[bg] / 4ULL);
+        double se_ooa_rel = (g_ooa_e4[bg] > 0) ? std::sqrt((1.0 - p_ooa) / std::max(1.0, p_ooa * n_tr_ht)) : 0.0;
         double var_tot = bc.se_log * bc.se_log + ((cov_ht > bc.cov) ? (se_ooa_rel * se_ooa_rel) : 0.0);
         double w = bc.det * (occ_cons * occ_cons) / (1.0 + var_tot);
         double sc = std::exp(w * std::log(b_cov / ref_bases));
@@ -5876,6 +6334,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
         double est_reads = 0.0;
         double est_ani = 0.0;
         double q_val = 1.0;
+        uint64_t host_taxid = 0;
+        std::string host_name = "-";
+        uint64_t host_link_reads = 0;
+        double host_posterior = 0.0;
+        const char* linkage_class = "unlinked";
     };
     std::vector<AmrRow> amr_rows;
     std::vector<double> amr_pvals;
@@ -5909,6 +6372,214 @@ inline int profile_reads(const ProfileConfig& cfg) {
             }
         }
     }
+    // Project fragment-level (AMR allele EC, flanking species EC) counts onto called AMR alleles only,
+    // retaining fragments that uniquely identify a single called AMR allele so conserved regions shared
+    // across co-present alleles (e.g. aadA1/aadA2) never bleed one host's flanks onto another allele.
+    std::vector<uint8_t> amr_called_mask(na, 0U);
+    for (const auto& ar : amr_rows) {
+        if (ar.called && ar.a < na) amr_called_mask[ar.a] = 1U;
+    }
+    struct AmrHostCanonEntry {
+        uint32_t amr_id = 0;
+        std::vector<std::pair<uint32_t, uint8_t>> sp_m;
+        pdetail::AmrHostEcVal val{};
+    };
+    std::vector<AmrHostCanonEntry> amr_host_canon;
+    amr_host_canon.reserve(amr_host_ec_map.size());
+    for (const auto& [k, v] : amr_host_ec_map) {
+        uint32_t sole_a = UINT32_MAX, n_ca = 0U;
+        for (uint32_t a_id : k.amr_ids) {
+            if (a_id < na && amr_called_mask[a_id]) { sole_a = a_id; ++n_ca; }
+        }
+        if (n_ca != 1U) continue;
+        amr_host_canon.push_back({sole_a, k.sp_m, v});
+    }
+    amr_host_ec_map.clear();
+    std::sort(amr_host_canon.begin(), amr_host_canon.end(),
+              [](const AmrHostCanonEntry& x, const AmrHostCanonEntry& y) {
+                  if (x.amr_id != y.amr_id) return x.amr_id < y.amr_id;
+                  return x.sp_m < y.sp_m;
+              });
+    if (amr_host_canon.size() > 1U) {
+        size_t w_c = 0U;
+        for (size_t r_c = 0U; r_c < amr_host_canon.size(); ++r_c) {
+            if (w_c > 0U && amr_host_canon[r_c].amr_id == amr_host_canon[w_c - 1U].amr_id
+                && amr_host_canon[r_c].sp_m == amr_host_canon[w_c - 1U].sp_m) {
+                amr_host_canon[w_c - 1U].val.count += amr_host_canon[r_c].val.count;
+                amr_host_canon[w_c - 1U].val.flank_count += amr_host_canon[r_c].val.flank_count;
+                amr_host_canon[w_c - 1U].val.mate_count += amr_host_canon[r_c].val.mate_count;
+            } else {
+                if (w_c != r_c) amr_host_canon[w_c] = std::move(amr_host_canon[r_c]);
+                ++w_c;
+            }
+        }
+        amr_host_canon.resize(w_c);
+    }
+    std::vector<size_t> amr_host_off(static_cast<size_t>(na) + 1U, 0U);
+    for (const auto& e : amr_host_canon) {
+        if (e.amr_id < na) amr_host_off[static_cast<size_t>(e.amr_id) + 1U] += 1U;
+    }
+    for (uint32_t a = 0; a < na; ++a) amr_host_off[static_cast<size_t>(a) + 1U] += amr_host_off[a];
+
+    // Background-calibrated Bayesian host attribution over called species:
+    //   1) Expected per-species false-linkage background mu_bg(a, s) =
+    //      decoy false-chain rate + exact 2-end PE chimera rate:
+    //        gamma_hat = min(1, pe_diff_sp / (pe_both_sp * D_pe)),  D_pe = 1 - sum_k p_k^2,
+    //        mu_chim(a, s) = 2 * gamma_hat * a_raw_best[a] * pi_s,
+    //      where p_k is the exact marginal share of species k among mates entering pe_both_sp.
+    //   2) Primary host s* must clear Poisson Bayes factor >= MIN_LOG10_BF against mu_bg(a, s*); else unlinked.
+    //   3) Single-host host_linked vs ambiguous_host:
+    //      exact closed-form truncated-Uniform Beta Bayes factor on background-subtracted excess (e_best, e_other)
+    //      with off-host bleed ceiling e_max = 1 - AMR_MIN_ANI (0.10).
+    double d_pe_het = 0.0;
+    if (is_pe && pe_both_sp > 0ULL) {
+        const double inv_2n = 1.0 / (2.0 * static_cast<double>(pe_both_sp));
+        double sum_p_sq = 0.0;
+        for (uint32_t sp = 0; sp < ns; ++sp) {
+            if (pe_sp_cnt[sp] > 0ULL) {
+                const double p_sp = static_cast<double>(pe_sp_cnt[sp]) * inv_2n;
+                sum_p_sq += p_sp * p_sp;
+            }
+        }
+        d_pe_het = std::max(0.0, 1.0 - sum_p_sq);
+    }
+    const double gamma_chim_hat = (is_pe && pe_both_sp > 0ULL && d_pe_het > 0.0)
+        ? std::min(1.0, static_cast<double>(pe_diff_sp) / (static_cast<double>(pe_both_sp) * d_pe_het))
+        : 0.0;
+    const double e_max_host = 1.0 - AMR_MIN_ANI;
+    const double prior_odds_host = (1.0 - e_max_host) / e_max_host;
+    std::vector<uint32_t> called_sp_list;
+    called_sp_list.reserve(n_called_species);
+    for (uint32_t sp = 0; sp < ns; ++sp) {
+        if (sp_eval[sp].called_species && sp_eval[sp].seq_abund > 0.0) {
+            called_sp_list.push_back(sp);
+        }
+    }
+    std::vector<double> sp_w_buf(ns, 0.0);
+    std::vector<uint64_t> sp_u_buf(ns, 0ULL);
+    std::vector<uint32_t> sp_touched;
+    for (auto& ar : amr_rows) {
+        if (!ar.called) continue;
+        const size_t h0 = amr_host_off[ar.a];
+        const size_t h1 = amr_host_off[static_cast<size_t>(ar.a) + 1U];
+        if (h0 == h1 || called_sp_list.empty()) continue;
+        sp_touched.clear();
+        uint64_t n_link = 0ULL;
+        uint64_t n_shared_tied = 0ULL;
+        for (size_t hi = h0; hi < h1; ++hi) {
+            const auto& ent = amr_host_canon[hi];
+            uint8_t q_min = 255U;
+            uint32_t n_called_in = 0U;
+            for (const auto& [sp, qd] : ent.sp_m) {
+                if (sp < ns && sp_eval[sp].called_species && sp_eval[sp].seq_abund > 0.0) {
+                    if (qd < q_min) q_min = qd;
+                    ++n_called_in;
+                }
+            }
+            if (n_called_in == 0U) continue;
+            double z_sum = 0.0;
+            uint32_t n_tied = 0U;
+            uint32_t sole_tied_sp = UINT32_MAX;
+            for (const auto& [sp, qd] : ent.sp_m) {
+                if (sp < ns && sp_eval[sp].called_species && sp_eval[sp].seq_abund > 0.0) {
+                    const double w = sp_eval[sp].seq_abund * std::exp(-0.25 * static_cast<double>(qd - q_min));
+                    z_sum += w;
+                    if (static_cast<uint32_t>(qd - q_min) <= 4U) {
+                        ++n_tied;
+                        sole_tied_sp = sp;
+                    }
+                }
+            }
+            if (z_sum <= 0.0) continue;
+            n_link += ent.val.count;
+            if (n_tied == 1U && sole_tied_sp < ns) {
+                if (sp_w_buf[sole_tied_sp] == 0.0 && sp_u_buf[sole_tied_sp] == 0ULL) sp_touched.push_back(sole_tied_sp);
+                sp_u_buf[sole_tied_sp] += ent.val.count;
+            } else if (n_tied >= 2U) {
+                n_shared_tied += ent.val.count;
+            }
+            for (const auto& [sp, qd] : ent.sp_m) {
+                if (sp < ns && sp_eval[sp].called_species && sp_eval[sp].seq_abund > 0.0) {
+                    const double w = sp_eval[sp].seq_abund * std::exp(-0.25 * static_cast<double>(qd - q_min));
+                    const double contrib = static_cast<double>(ent.val.count) * (w / z_sum);
+                    if (sp_w_buf[sp] == 0.0 && sp_u_buf[sp] == 0ULL) sp_touched.push_back(sp);
+                    sp_w_buf[sp] += contrib;
+                }
+            }
+        }
+        if (n_link == 0ULL || sp_touched.empty()) {
+            for (uint32_t sp : sp_touched) { sp_w_buf[sp] = 0.0; sp_u_buf[sp] = 0ULL; }
+            continue;
+        }
+        const double frag_frac = static_cast<double>(a_raw_best[ar.a]) / static_cast<double>(std::max<uint64_t>(1ULL, n_reads_input));
+        const double chim_base = 2.0 * gamma_chim_hat * static_cast<double>(a_raw_best[ar.a]);
+        auto mu_bg_sp = [&](uint32_t sp) noexcept -> double {
+            const double decoy_mu = r_bg_decoy * static_cast<double>(idx.genomes[sp_eval[sp].best_g].genome_bp) * frag_frac;
+            const double pi_s = sp_eval[sp].seq_abund;
+            const double chim_mu = chim_base * pi_s;
+            return decoy_mu + chim_mu + 1e-4;
+        };
+
+        uint32_t best_sp = sp_touched[0];
+        double best_ex = sp_w_buf[best_sp] - mu_bg_sp(best_sp);
+        for (size_t i = 1; i < sp_touched.size(); ++i) {
+            const uint32_t sp = sp_touched[i];
+            const double ex = sp_w_buf[sp] - mu_bg_sp(sp);
+            if (ex > best_ex ||
+                (ex == best_ex &&
+                 (sp_w_buf[sp] > sp_w_buf[best_sp] ||
+                  (sp_w_buf[sp] == sp_w_buf[best_sp] &&
+                   (sp_u_buf[sp] > sp_u_buf[best_sp] ||
+                    (sp_u_buf[sp] == sp_u_buf[best_sp] &&
+                     (sp_eval[sp].seq_abund > sp_eval[best_sp].seq_abund ||
+                      (sp_eval[sp].seq_abund == sp_eval[best_sp].seq_abund &&
+                       idx.species[sp].species_taxid < idx.species[best_sp].species_taxid)))))))) {
+                best_sp = sp;
+                best_ex = ex;
+            }
+        }
+        const double w_best = sp_w_buf[best_sp];
+        const double w_other = std::max(0.0, static_cast<double>(n_link) - w_best);
+        const uint64_t u_best = sp_u_buf[best_sp];
+        const double mu_best = mu_bg_sp(best_sp);
+        const double bf_best = poisson_log10_bf(w_best, mu_best);
+        double mu_other_sum = 0.0;
+        for (uint32_t sp : called_sp_list) {
+            if (sp != best_sp) mu_other_sum += mu_bg_sp(sp);
+        }
+        for (uint32_t sp : sp_touched) { sp_w_buf[sp] = 0.0; sp_u_buf[sp] = 0ULL; }
+
+        if (!(bf_best >= MIN_LOG10_BF)) continue; // unlinked (consistent with decoy + library-chimera background)
+
+        const double e_best = std::max(0.0, w_best - mu_best);
+        const double e_other = std::max(0.0, w_other - mu_other_sum);
+        const double i_beta = reg_ibeta(e_other + 1.0, e_best + 1.0, e_max_host);
+        double p_single = 0.0;
+        if (i_beta >= 1.0 - 1e-15) {
+            p_single = 1.0;
+        } else if (i_beta > 0.0) {
+            const double bf = prior_odds_host * (i_beta / (1.0 - i_beta));
+            p_single = bf / (1.0 + bf);
+        }
+        const bool has_uniq_support = (called_sp_list.size() == 1U) ||
+                                      (u_best >= static_cast<uint64_t>(MIN_UNIQUE_READS)) ||
+                                      (u_best > 0ULL && n_shared_tied == 0ULL);
+        ar.host_link_reads = n_link;
+        ar.host_posterior = std::clamp(p_single, 0.0, 1.0);
+        if (n_link >= static_cast<uint64_t>(MIN_UNIQUE_READS) &&
+            ar.host_posterior >= (1.0 - cfg.alpha_rank) &&
+            has_uniq_support) {
+            ar.host_taxid = idx.species[best_sp].species_taxid;
+            auto sname = idx.get_str(idx.species[best_sp].name_str_off, idx.species[best_sp].name_str_len);
+            ar.host_name.assign(sname.data(), sname.size());
+            ar.linkage_class = "host_linked";
+        } else {
+            ar.host_taxid = 0;
+            ar.host_name = "-";
+            ar.linkage_class = "ambiguous_host";
+        }
+    }
+
     std::sort(amr_rows.begin(), amr_rows.end(), [&](const AmrRow& x, const AmrRow& y) {
         if (x.called != y.called) return x.called > y.called;
         if (x.cov_frac != y.cov_frac) return x.cov_frac > y.cov_frac;
@@ -6054,7 +6725,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
     }
 
     // amr.tsv
-    std::string am_buf = "gene_id\tgene_symbol\tcalled\tcoverage_frac\tmean_depth\testimated_reads\testimated_ani\tq_value\n";
+    std::string am_buf = "gene_id\tgene_symbol\tcalled\tcoverage_frac\tmean_depth\testimated_reads\testimated_ani\tq_value\t"
+                         "host_species_taxid\thost_species_name\thost_linkage_reads\thost_posterior\tlinkage_class\n";
     for (const auto& ar : amr_rows) {
         if (!ar.called && ar.cov_frac < 0.10) continue;
         auto gid = idx.get_str(idx.amr[ar.a].id_str_off, idx.amr[ar.a].id_str_len);
@@ -6074,6 +6746,16 @@ inline int profile_reads(const ProfileConfig& cfg) {
         am_buf += pdetail::fmt_f(ar.est_ani, 5, nan_cnt, inf_cnt);
         am_buf.push_back('\t');
         am_buf += pdetail::fmt_sci(ar.q_val, nan_cnt, inf_cnt);
+        am_buf.push_back('\t');
+        am_buf += std::to_string(ar.host_taxid);
+        am_buf.push_back('\t');
+        am_buf += ar.host_name;
+        am_buf.push_back('\t');
+        am_buf += std::to_string(ar.host_link_reads);
+        am_buf.push_back('\t');
+        am_buf += pdetail::fmt_f(ar.host_posterior, 6, nan_cnt, inf_cnt);
+        am_buf.push_back('\t');
+        am_buf += ar.linkage_class;
         am_buf.push_back('\n');
     }
 

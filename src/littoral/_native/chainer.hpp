@@ -749,7 +749,7 @@ inline uint64_t execute_batched_radix_gather_impl(std::vector<RadixQueryItem>& i
         }
         cur[it.mate_slot] += cnt;
         const bool qdec = HasQDecoy ? (it.is_qdecoy != 0U) : false;
-        const uint32_t out_sidx = qdec ? UINT32_MAX : sidx;
+        const uint32_t out_sidx = sidx;
         const uint32_t it_pos = it.pos;
         const uint8_t it_rev = it.is_rev;
         for (uint32_t c = 0; c < cnt; ++c) {
@@ -802,33 +802,44 @@ inline uint64_t execute_batched_radix_gather(std::vector<RadixQueryItem>& items,
     const bool has_qd = (tbl.rev_mask != nullptr);
     const bool has_ps = (pos_shifts != nullptr);
     const bool pref64 = (tbl.prefix64 != nullptr);
-    if (is_v2 && !has_qd && !has_ps) {
+    if (is_v2) {
+        if (!has_qd) {
+            if (!has_ps) {
+                return pref64
+                    ? execute_batched_radix_gather_impl<true, false, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
+                    : execute_batched_radix_gather_impl<true, false, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
+            }
+            return pref64
+                ? execute_batched_radix_gather_impl<true, false, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
+                : execute_batched_radix_gather_impl<true, false, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities);
+        }
+        if (!has_ps) {
+            return pref64
+                ? execute_batched_radix_gather_impl<true, true, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
+                : execute_batched_radix_gather_impl<true, true, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
+        }
         return pref64
-            ? execute_batched_radix_gather_impl<true, false, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
-            : execute_batched_radix_gather_impl<true, false, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
+            ? execute_batched_radix_gather_impl<true, true, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
+            : execute_batched_radix_gather_impl<true, true, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities);
     }
-    if (!is_v2 && !has_qd && !has_ps) {
+    if (!has_qd && !has_ps) {
         return pref64
             ? execute_batched_radix_gather_impl<false, false, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
             : execute_batched_radix_gather_impl<false, false, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
     }
-    if (!is_v2 && has_qd && !has_ps) {
+    if (has_qd && !has_ps) {
         return pref64
             ? execute_batched_radix_gather_impl<false, true, false, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0)
             : execute_batched_radix_gather_impl<false, true, false, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, nullptr, 0);
     }
-    if (!is_v2 && has_qd && has_ps) {
+    if (has_qd && has_ps) {
         return pref64
             ? execute_batched_radix_gather_impl<false, true, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
             : execute_batched_radix_gather_impl<false, true, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities);
     }
-    return is_v2
-        ? (pref64
-            ? execute_batched_radix_gather_impl<true, true, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
-            : execute_batched_radix_gather_impl<true, true, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities))
-        : (pref64
-            ? execute_batched_radix_gather_impl<false, false, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
-            : execute_batched_radix_gather_impl<false, false, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities));
+    return pref64
+        ? execute_batched_radix_gather_impl<false, false, true, true>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities)
+        : execute_batched_radix_gather_impl<false, false, true, false>(items, max_q_per_slot, n_slots, out_pool, out_off, tbl, hit_idx, hit_val, pos_shifts, n_entities);
 }
 
 inline bool is_concordant_fr(const ReadChain& a, const ReadChain& b) noexcept {

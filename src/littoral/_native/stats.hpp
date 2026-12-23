@@ -1496,8 +1496,13 @@ inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
         const double var_sand = (n_frags >= 2)
             ? (static_cast<double>(n_frags) / static_cast<double>(n_frags - 1)) * rss / (se * se)
             : 0.0;
-        const double n_tr = (sum_nd > 0ULL) ? static_cast<double>(sum_nd) : se;
-        const double var_bin = p_hat * (1.0 - p_hat) / n_tr;
+        const double e2nd = (sum_e2nd16 > 0ULL) ? (0.0625 * static_cast<double>(sum_e2nd16)) : se;
+        const double n_tr = (sum_e2nd16 > 0ULL && e2nd > 0.0)
+            ? std::max(1.0, (se * se) / e2nd)
+            : ((sum_nd > 0ULL) ? static_cast<double>(sum_nd) : se);
+        const double var_bin = (sum_e2nd16 > 0ULL)
+            ? (p_hat * (1.0 - p_hat) * e2nd / (se * se))
+            : (p_hat * (1.0 - p_hat) / n_tr);
         const double var_p = std::max(var_sand, var_bin) * dfac;
         const double n_eff = (p_hat > 0.0 && p_hat < 1.0 && var_p > 0.0)
             ? std::clamp(p_hat * (1.0 - p_hat) / var_p, 1.0, n_tr)
@@ -1507,7 +1512,6 @@ inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
         out.n_eff = n_eff;
         out.p_lo = (p_hat > 0.0) ? std::max(0.0, (p_hat + z2 / (2.0 * n_eff) - rad) / (1.0 + z2 / n_eff)) : 0.0;
         out.p_hi = std::min(1.0, (p_hat + z2 / (2.0 * n_eff) + rad) / (1.0 + z2 / n_eff));
-        const double e2nd = (sum_e2nd16 > 0ULL) ? (0.0625 * static_cast<double>(sum_e2nd16)) : se;
         const double d_tot = ooa_jensen_dlogp(p_hat, rss, see, e2nd, n_frags, dfac, z_het);
         const double d_bio = std::min(0.0, d_tot - std::min(0.0, host_dlogp));
         if (d_bio < 0.0) {

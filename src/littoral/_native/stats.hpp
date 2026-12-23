@@ -2568,12 +2568,19 @@ inline CompSolveOut solve_component_sqp(size_t na,
             }
         }
 
-        if (use_dense_sqp(S.size())) {
-            // Add top KKT-violating zero coordinates (tie-symmetric cutoff).
-            viol.clear();
+        bool dense_step = use_dense_sqp(S.size());
+        viol.clear();
+        if (dense_step) {
             for (size_t a = 0; a < na; ++a) {
                 if (theta[a] == 0.0 && g[a] > 1.0 + kkt_tol) viol.emplace_back(g[a], static_cast<uint32_t>(a));
             }
+            // No violating zero fits the dense budget: a dense/EM step could never leave this face, so
+            // take the matrix-free step, whose diagonal-MM update revives zeros.
+            if (!viol.empty() && !use_dense_sqp(S.size() + 1)) dense_step = false;
+        }
+
+        if (dense_step) {
+            // Add top KKT-violating zero coordinates (tie-symmetric cutoff).
             if (!viol.empty()) {
                 std::sort(viol.begin(), viol.end(), [](const auto& a, const auto& b) {
                     return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);

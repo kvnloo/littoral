@@ -424,3 +424,41 @@ int main() {
     out1 = subprocess.check_output([str(exe)], env=env1, text=True).strip()
     out4 = subprocess.check_output([str(exe)], env=env4, text=True).strip()
     assert out1 == out4, f"1t vs 4t Matrix-Free PCG drift: {out1!r} != {out4!r}"
+
+
+def test_auto_solver_readmits_pruned_coordinate_at_dense_budget_edge(tmp_path: pathlib.Path) -> None:
+    """Auto must reach the certified optimum when the active face fills the dense budget but a pruned zero still violates KKT."""
+    code = r"""
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+#include "stats.hpp"
+int main() {
+    using litd::em_detail::SolverMode;
+    struct Problem { uint32_t na; std::vector<litd::EquivClass> ecs; };
+    const std::vector<Problem> problems = {
+        {6, {{{{0, 0}, {1, 5}, {3, 0}, {5, 0}}, 1, 150},
+             {{{1, 0}, {2, 1}}, 8, 1200},
+             {{{2, 4}, {4, 0}}, 1062, 159300}}},
+        {7, {{{{0, 7}, {1, 0}, {4, 2}, {6, 0}}, 5, 750},
+             {{{0, 11}}, 1, 150},
+             {{{2, 0}, {3, 0}}, 1158, 173700},
+             {{{2, 11}, {4, 2}}, 1, 150},
+             {{{3, 11}, {5, 0}}, 100, 15000}}},
+    };
+    int rc = 0;
+    for (const auto& p : problems) {
+        const auto a = litd::run_ec_em(p.ecs, p.na);
+        const auto d = litd::run_ec_em(p.ecs, p.na, 2000, 1e-8, 1e-3, SolverMode::Dense);
+        double diff = 0.0;
+        for (size_t i = 0; i < p.na; ++i) diff = std::max(diff, std::fabs(a.est_reads[i] - d.est_reads[i]));
+        std::printf("na=%u auto=%d dense=%d kkt=%.3e max_read_diff=%.3e\n", p.na, a.converged, d.converged, a.kkt_gap, diff);
+        if (!a.converged || !d.converged || !(diff < 0.05)) rc = 2;
+    }
+    return rc;
+}
+"""
+    exe = _compile_helper(tmp_path, code, "test_auto_readmit")
+    proc = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert proc.returncode == 0, f"Auto solver stalled off the optimum:\n{proc.stdout}"

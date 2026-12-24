@@ -4,6 +4,32 @@
 
 LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads in one unified C++20/Python core. It pairs canonical open-syncmer indexing and built-in human host depletion with collinear chaining, certified active-set/matrix-free EM, 1:1 decoy FDR, and dual ANI estimation.
 
+## What's new in 0.10.0 (vs. 0.9.0)
+
+- **Seed-free coherent paired-end outlier rejection:** Filters cross-library index-hopping via a hierarchical Student-t Bayes factor on insert-size and base-quality profiles, lifting 9-mock mean F1 from 0.8222 to 0.8562 (+3.39 pp vs. 0.9.0, +0.34 pp vs. Sylph; 3 mocks up, 6 unchanged) with 20/20 co-infection controls intact.
+- **Unbridged, +-1 k-mer clamped AMR mate projection:** Clamps mate footprints to +-1 k-mer (23 bp) without bridging insert gaps, lifting real CDC/FDA Open-AMR exact F1 from 0.8487 to 0.8576 (+0.89 pp) and family F1 from 0.8842 to 0.8936 (+0.94 pp), plus simulated CAMI II long-read calls from 15 to 56.
+- **AMR tradeoffs on simulated NCBI genes (10x):** Paired-end 50% internal-deletion FPs drop (97.3% to 0.7%, narrowing to 87%–91% at 66%) and 3x 13%-error long-read recall rises (60 to 186/300). Partial/truncated calls rise (60%–66%: 0%–20% to 8%–53%), SE/LR internal-deletion calls rise (60%–66%: 0.3%–27% to 24%–88%), and recall drops at 6%–8% divergence and 75 bp 1x (see `CHANGELOG.md`).
+- **Clean-bin sibling occupancy & error estimation:** Requires at least 4 unmasked genome bins outside outranking siblings and keeps outranked relatives out of the microbial error pool, lifting Open-2500 to 0.6062 (+0.76 pp), Open-8500 to 0.7591 (+0.75 pp), and Open-LSO total calls from 12 to 11.
+- **Outlier-filter limits & `--alpha` direction:** Anchor protection requires both >= 0.5% of all reads assigned to any species and >= 256 distinct species-unique PE fragments; species below 256 remain eligible below 1 / M share (M = called species). Lowering `--alpha` raises ln(M / alpha) and keeps more borderline species; see `METHOD.md` and `C3_CONSTANT_AUDIT.md`.
+
+### Summary of 0.10.0 vs. 0.9.0 improvements
+
+| Benchmark suite | 0.9.0 | 0.10.0 | Delta |
+|---|---:|---:|---:|
+| Real vetted Zymo/D6331 mocks (n = 9, mean F1) | 0.8222 | 0.8562 | +3.39 pp (+0.34 pp vs. Sylph) |
+| Open-2500 community benchmark (n = 16, mean F1) | 0.5986 | 0.6062 | +0.76 pp (+1.05 pp vs. Sylph) |
+| Open-8500 community benchmark (n = 12, mean F1) | 0.7517 | 0.7591 | +0.75 pp (+5.61 pp vs. Sylph) |
+| Open-AMR CDC/FDA isolates (n = 4, exact F1) | 0.8487 | 0.8576 | +0.89 pp (within 0.38 pp of KMA) |
+| Open-AMR CDC/FDA isolates (n = 4, family F1) | 0.8842 | 0.8936 | +0.94 pp (within 0.52 pp of KMA) |
+| Open-LSO sister false positives (total calls) | 2/8 (12) | 2/8 (11) | -1 total call |
+| Clinical pathogen spike-ins (1M & 10M host, 10 & 25 pairs) | 16/16 | 16/16 | 0 non-background FPs |
+| Low-abundance co-infection & extreme-GC controls (down to 5e-5) | 20/20 | 20/20 | 0 false rejections |
+
+All 63 benchmark tasks pass with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls. All 5 null classes pass with 0 algorithmic false calls and byte-identical shuffle, mate-swap, ONT RC, and thread invariance.
+
+<details>
+<summary>Earlier release notes (0.9.0 vs. 0.8.0)</summary>
+
 ## What's new in 0.9.0 (vs. 0.8.0)
 
 - **Single-pass host-linked AMR attribution:** Links called AMR alleles to reference host species via flanking k-mers and PE mates using matched-population chimera background (`0/15` false links on 97:3 chimera nulls), adding 5 columns to `amr.tsv` (**101/116** [87.1%] overall, **101/111** [91.0%] non-trace >=5x, 0 wrong on 4 near-pure isolates).
@@ -11,14 +37,7 @@ LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads
 - **Exact ultra-long OOA variance (PR #20 follow-up):** Half-up `y4`, uncapped `nd`, and exact `var_bin = p*(1-p)*e2nd/(se*se)` (**159/159** pytest; `bb_eval` **0.8127** / **0.8877** in 375.0 s; CAMI II `marine_sr_s0` drops 2 FPs (224 to 222, 171 TP unchanged); 1 borderline `CSF v2` call 112 to 111/111 confirmed).
 - **Promoted 0.8.0 Sealed Slot 3/8 & refreshed master plates:** Sealed 2,506 F1 rises 0.5226 to **0.5379** (+5.01 pp vs. Sylph, CI spans 0; 8,522: 0.5743 to 0.5683), open 2,506 reaches **0.5986** (level with Sylph 0.5956), and 48.8 GB slowdown vs. Sylph drops to **1.73x–2.89x** `mmap` (**1.93x–3.21x** `stream`) with 64 vendored `zng_*` symbols on bare Debian 12 slim.
 
-## Known issues (0.9.0)
-
-- **AMR host linkage scope (plasmids & mixtures):** `host_linked` reflects reference-assembly contig linkage (including indexed plasmids), not chromosome-only localization; across 5 *E. coli* + *K. pneumoniae* mixtures (3:97 to 97:3), 107/110 single-isolate-truth links are right (3 wrong; 7 of 117 unscored).
-- **Single-species chimera limit:** When only one species is indexed/called, `D_pe = 0` disables the cross-species PE chimera background (within-species discordant-pair estimation is targeted for 0.10.0).
-- **`NIST RM 8376` (`SRR1979040`, F1 0.500, L1 7.9e-5):** Competitive `minimap2` proves 104 `MAPQ >= 30` *E. coli* pairs (0.0035%) and 12 *E. oleovorans* pairs (0.00046%) physically in the reads; no ad-hoc abundance floor is added so clinical 1e-5 recall stays intact.
-- **`zymo_d6310_pacbio` (`SRR15307654`) & `saureus_50_50` L1:** `SRR15307654` is an ARG target-enriched PacBio CCS library (`PRJNA751055`, `TELS_1_MOCK_F01`), so L1 0.712 reflects 66–263x bait enrichment rather than vendor gDNA shares (presence/absence **6/0**, F1 **0.750** holds). `saureus_50_50` holds F1 **1.000** / L1 0.674; sketch strain deconvolution is targeted for 0.10.0.
-- **Remaining LSO sister calls (2 of 8) & prophage:** Consensus and 23-mer containment confirm *S. mitis* (`ERR13316374`) sits at 95.34% ANI to *S. parapneumoniae* and *K. variicola* (`DRR065636`) sits at 95.39% ANI to *K. pneumoniae* (honest 95% ANI floor). `zymo_d6331_hifi` calls *E. coli* prophage `Peduovirus P24E6b`.
-- **Non-homologous primer amplicons & FIFO `stream`:** Real (0/6), tiled (0/16), and bacterial rRNA operons (0/21) give 0 calls; non-homologous primer panels need opt-in `--min-raw-uniformity`. Non-regular FIFO/pipe inputs in `stream` spill via unlinked `FifoSurvSpool` (`mmap` stays zero-spill).
+</details>
 
 ## Highlights
 
@@ -97,9 +116,30 @@ print(summary["n_called_species"], summary["estimated_error_rate"], summary["err
 4. **Unified quality-free error rate:** Fast-path host OOA survival (`O(1/N)` sandwich variance) and microbial containment-vs-OOA gaps combine in log-survival space (Bonferroni `inv_norm_sf` host-vs-`theta_ub`, Cochran–Birge SE). Jensen-corrected Phred survival runs only when neither is identifiable (`quality_unverified`).
 5. **Dual ANI and supported-rank calling:** Combines exact 50/50 Strong–Markov OOA survival (projected onto `[ani_jack_lo, ani_jack_hi]` when jackknife disagrees) with fixed 4,096-hash 16-block DTP jackknife containment. A rank (0.95 species, 0.86 genus, 0.78 family) is called only when lower bound, point estimate, and upper bound all clear its cutoff, plus the DTP occupancy GLRT at species rank.
 
-See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 62-constant C3 perturbation audit and 0.5x/2x sweep.
+See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 73-constant C3 perturbation audit and 0.5x/2x sweep.
 
 ## Benchmarks
+
+### v0.10.0 vs. v0.9.0 Open Benchmarks & Multi-Platform Real Mocks
+
+Evaluated on identical unmodified `.lit` indexes (`bb_clinical_2500` 2,506 genomes, `bb_refseq_8500` 8,522 genomes, and `bb_clinical_lso` 2,498 genomes) with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls.
+
+| Benchmark Suite | v0.10.0 | v0.9.0 | Best Incumbent | Notes |
+|---|---:|---:|---:|---|
+| Real multi-platform mocks (9 Zymo / D6331) | **0.8562** | 0.8222 | 0.8528 (Sylph) | +3.39 pp vs. 0.9.0; +0.34 pp vs. Sylph (MiSeq +18.46 pp, HiSeq +8.28 pp) |
+| Open 2,506-genome suite (n = 16) | **0.6062** | 0.5986 | 0.5957 (Sylph) | +0.76 pp vs. 0.9.0; +1.05 pp vs. Sylph; +26.80 pp vs. Kraken2 |
+| Open 8,522-genome suite (n = 12) | **0.7591** | 0.7517 | 0.7030 (Sylph) | +0.75 pp vs. 0.9.0; +5.61 pp vs. Sylph |
+| Open AMR exact-allele F1 (4 CDC/FDA) | **0.8576** | 0.8487 | 0.8614 (KMA) | +0.89 pp vs. 0.9.0; *S. aureus* 0.9091 vs. KMA 0.8889 |
+| Open AMR family F1 (4 CDC/FDA) | **0.8936** | 0.8842 | 0.8989 (KMA) | +0.94 pp vs. 0.9.0 |
+| Open LSO sister calls (8 isolates) | **2/8 (11)** | 2/8 (12) | — | -1 total call; 0 low-ANI (< 0.90) calls |
+| Clinical spike-in recall (1M–10M, 10–25 pairs) | **16/16 (0 FP)** | 16/16 (0 FP) | — | 4/4 at every depth |
+| Same-library co-infection down to 5e-5 | **20/20** | 20/20 | — | 12/12 standard + 8/8 extreme GC (67% vs. 33% GC) |
+| 5-class null & invariance suite | **0 FP / exact** | 0 FP / exact | — | Byte-exact shuffle, mate-swap, ONT RC, thread count, `mmap == stream` |
+
+Paired 5-repeat alternating runtime and peak RSS (1 warm-up dropped, `VmHWM`, 8 threads, shipped builds): on 48.8 GB `bb_refseq_8500` `stream`, `cami2_strain_lr_s0` runs in **31.4 s / 1,235 MB** (1.01x vs. v0.9.0 31.2 s / 1,236 MB) and MiSeq mock `ERR11422908` runs in **129.6 s / 1,237 MB** (1.16x vs. v0.9.0 112.0 s / 1,222 MB; F1 0.6154 to 0.8000).
+
+On 15.3 GB `bb_clinical_2500` `mmap`, `cami2_strain_sr_s0` runs in **32.9 s / 15,304 MB** (1.16x vs. v0.9.0 28.2 s / 15,255 MB; F1 0.4375 to 0.4667).
+
 
 ### 8,522-Genome Streaming & Convergence (`bb_refseq_8500`, 48.8 GB, 16 threads)
 
@@ -250,7 +290,9 @@ Interleaved 3-repeat paired warm-cache builds on 16-core, 64 GiB RAM Linux conta
 
 ## Limitations
 
-- **Zero dataset-specific tuning, not zero constants:** 21 open sensitivity targets remain across 62 audited constants (20 species/AMR-call + 1 host-linkage `e_max_host`, plus 36 flat, 2 CLI levels, 3 rank cutoffs; subset of 284 C++ literals in `C3_CONSTANT_AUDIT.md`). `--alpha` (0.01), `--alpha-rank` (0.05), and opt-in `--min-raw-uniformity` (0.0) are declared CLI levels.
+- **Zero dataset-specific tuning, not zero constants:** 26 open sensitivity targets remain across 73 audited constants (20 species/AMR-call + 1 host-linkage `e_max_host` + 4 coherent-PE outlier priors/floors + 1 AMR mate-projection clamp width, plus 42 flat, 2 CLI levels, 3 rank cutoffs; full census in `C3_CONSTANT_AUDIT.md`). `--alpha` (0.01), `--alpha-rank` (0.05), and opt-in `--min-raw-uniformity` (0.0) are declared CLI levels.
+- **Shallow-library short-fragment filtering:** Anchor protection needs >= 0.5% of reads assigned to any species and >= 256 distinct species-unique PE fragments; species below 256 stay eligible below 1 / M share (M = called species). In shallow simulated runs (60–240 fragments; analogous to degraded or host-rich libraries), 20%–30% shorter species dropped in 51/66 and 66/66 runs.
+- **`--alpha` direction in outlier filtering:** Because the paired-end outlier gate rejects clusters above ln(M / alpha) (M = called species), lowering `--alpha` makes contaminant rejection more conservative and keeps more borderline species, opposite to the primary presence gate.
 - **Format v3 & per-genome build RAM:** `FORMAT_VERSION = 3` uses a 64-bit adaptive prefix directory (up to 16.78M genomes, 47-bit overflow, 32-bit read `pos`; v2 indexes remain readable). `build` holds one genome's contigs in RAM at a time to canonicalize and sort (18.9 Mb genome: 122.4 to 125.2 MB).
 - **Mosaic / conserved-block relatives:** A genome sharing 31% of bins at 0.95 local identity (true containment ~0.903) can pass independent breadth and local identity gates at low-to-moderate depth because expected breadth scales by 0.95^23 = 0.307, until depth enables `ani_jack` rejection.
 - **Unverified quality at low depth:** Without host reads or sufficient depth (`>= 1` jackknife genome), error rate falls back to `quality_unverified` and widens the lower bound back to zero error (limiting low-depth ONT sensitivity; see reads-needed table above).

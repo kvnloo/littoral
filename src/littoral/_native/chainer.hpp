@@ -75,6 +75,10 @@ struct FragHit {
     uint16_t start_bin;
     uint16_t end_bin;
     uint16_t mid_bin;
+    uint16_t m1_sbin = 0;
+    uint16_t m1_ebin = 0;
+    uint16_t start_bin2 = UINT16_MAX;
+    uint16_t end_bin2 = 0;
     int32_t score;
     uint32_t n_seeds;
     uint32_t n_eligible;
@@ -993,6 +997,13 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                 fh.start_bin = std::min(conc1.start_bin, conc2.start_bin);
                 fh.end_bin = std::max(conc1.end_bin, conc2.end_bin);
                 fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
+                if (std::tie(conc1.start_bin, conc1.end_bin) <= std::tie(conc2.start_bin, conc2.end_bin)) {
+                    fh.m1_sbin = conc1.start_bin; fh.m1_ebin = conc1.end_bin;
+                    fh.start_bin2 = conc2.start_bin; fh.end_bin2 = conc2.end_bin;
+                } else {
+                    fh.m1_sbin = conc2.start_bin; fh.m1_ebin = conc2.end_bin;
+                    fh.start_bin2 = conc1.start_bin; fh.end_bin2 = conc1.end_bin;
+                }
                 fh.c1_idx = conc1_i;
                 fh.c2_idx = conc2_i;
                 fh.is_intra_repeat = (conc1.is_intra_repeat && conc2.is_intra_repeat) ? 1U : 0U;
@@ -1029,6 +1040,10 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                     fh.start_bin = pick.start_bin;
                     fh.end_bin = pick.end_bin;
                     fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
+                    fh.m1_sbin = pick.start_bin;
+                    fh.m1_ebin = pick.end_bin;
+                    fh.start_bin2 = UINT16_MAX;
+                    fh.end_bin2 = 0;
                     fh.c1_idx = best1_i;
                     fh.c2_idx = best2_i;
                     fh.pick_is_r1 = pick_is_r1 ? 1 : 0;

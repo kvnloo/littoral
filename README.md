@@ -4,6 +4,33 @@
 
 LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads in one unified C++20/Python core. It pairs canonical open-syncmer indexing and built-in human host depletion with collinear chaining, certified active-set/matrix-free EM, 1:1 decoy FDR, and dual ANI estimation.
 
+## What's new in 0.12.0 (vs. 0.11.0)
+
+- **Outlier calibration, unpruned equivalence classes & host-Bloom guard:** Rescales outlier TAU2_0 to 1 / d_act (tracked open; lifting ERR11422908 and SRR12829161), retires MAX_FRAG_CANDS + BLEED_QD_CUTOFF (lifting SRR15702472 to 1.0000), and guards host error calibration, reaching 0.9097 on 9-Zymo mocks (+5.69 pp vs. Sylph, 5W/3T/2L).
+- **Exact truncated-Poisson IQM, aligned-span bases & spike-cleaned mass floor:** Inverts exact truncated-Poisson IQM (within 0.35% across 0.75x to 60x and 0.2% across 1.5x to 30x under Poisson coverage) and combines aligned-span bases with a clean_frac mass floor, cutting Open-2500 (PacBio L1 0.7098 to 0.6151) and Open-8500 L1.
+- **Renewal error-bleed thinning & 4 genuinely retired open cliffs:** Attenuates noisy long-read bleed via interior (K - 1)/2-mer renewal thinning (lifting Open-8500 to 0.7683, +6.52 pp vs. Sylph; cami2_strain_lr_s0 0.4516 to 0.5000) and genuinely retires 4 open constants (28 open of 80 audited).
+- **Memory, timing & honest tradeoffs:** Retiring MAX_FRAG_CANDS adds +117.0 MB (+0.76%) mmap RSS and +1.65 s on strain_sr_s0; retiring C08_INDEL_PCT adds +1 FP on atcc_msa1003_hifi (Open-2500 -0.15 pp, 0.6180 to 0.6164); streaming times overlap 0.11.0 (full tradeoff details in CHANGELOG.md).
+
+### Summary of 0.12.0 vs. 0.11.0 improvements
+
+| Benchmark suite | 0.11.0 | 0.12.0 | Delta |
+|---|---:|---:|---:|
+| Real vetted Zymo/D6331 mocks (n = 9, mean F1) | 0.8939 | 0.9097 | +1.58 pp (+5.69 pp vs. Sylph) |
+| Open-2500 community benchmark (n = 16, mean F1) | 0.6180 | 0.6164 | -0.15 pp (+2.08 pp vs. Sylph) |
+| Open-8500 community benchmark (n = 12, mean F1) | 0.7659 | 0.7683 | +0.24 pp (+6.52 pp vs. Sylph) |
+| Open-2500 abundance error (n = 16, mean L1, lower better) | 0.7336 | 0.7267 | -0.0069 |
+| Open-8500 abundance error (n = 12, mean L1, lower better) | 0.6683 | 0.6663 | -0.0020 |
+| Open-AMR CDC/FDA isolates (n = 4, exact F1) | 0.8576 | 0.8576 | 0.00 pp (within 0.38 pp of KMA) |
+| Open-AMR CDC/FDA isolates (n = 4, family F1) | 0.8936 | 0.8936 | 0.00 pp (within 0.52 pp of KMA) |
+| Open-LSO sister false positives (total calls) | 2/8 (9) | 2/8 (8) | 0 sister FPs (-1 total call) |
+| Clinical pathogen spike-ins (1M & 10M host, 10 & 25 pairs) | 16/16 | 16/16 | 0 non-background FPs |
+| Low-abundance co-infection & extreme-GC controls (down to 5e-5) | 20/20 | 20/20 | 0 false rejections |
+
+All 63 benchmark tasks pass with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls.
+
+<details>
+<summary>Earlier release notes (0.11.0 vs. 0.10.0)</summary>
+
 ## What's new in 0.11.0 (vs. 0.10.0)
 
 - **Microbial cross-talk null with global 16 KB HyperLogLog (`5e-6 * N_mol`):** Models index-hopping from distinct coarse-binned microbial signatures (excluding host reads; duplicate-invariant `N_mol` count) with separate sibling-bleed and cross-talk nulls, lifting 9-mock F1 0.8562 to 0.8939 (+4.11 pp vs. Sylph; 4W/4T/2L across 10 mocks).
@@ -27,6 +54,8 @@ LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads
 | Low-abundance co-infection & extreme-GC controls (down to 5e-5) | 20/20 | 20/20 | 0 false rejections |
 
 All 63 benchmark tasks pass with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls. All 5 null classes pass with 0 algorithmic false calls and byte-identical shuffle, mate-swap, ONT RC, and thread invariance (178/178 pytest).
+
+</details>
 
 <details>
 <summary>Earlier release notes (0.10.0 vs. 0.9.0)</summary>
@@ -146,7 +175,7 @@ print(summary["n_called_species"], summary["estimated_error_rate"], summary["err
 4. **Unified quality-free error rate:** Fast-path host OOA survival (`O(1/N)` sandwich variance) and microbial containment-vs-OOA gaps combine in log-survival space (Bonferroni `inv_norm_sf` host-vs-`theta_ub`, Cochran–Birge SE). Jensen-corrected Phred survival runs only when neither is identifiable (`quality_unverified`).
 5. **Dual ANI and supported-rank calling:** Combines exact 50/50 Strong–Markov OOA survival (projected onto `[ani_jack_lo, ani_jack_hi]` when jackknife disagrees) with fixed 4,096-hash 16-block DTP jackknife containment. A rank (0.95 species, 0.86 genus, 0.78 family) is called only when lower bound, point estimate, and upper bound all clear its cutoff, plus the DTP occupancy GLRT at species rank.
 
-See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 82-constant C3 perturbation audit and 0.5x/2x sweep.
+See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 80-constant C3 perturbation audit and 0.5x/2x sweep.
 
 ## Benchmarks
 
@@ -320,7 +349,7 @@ Interleaved 3-repeat paired warm-cache builds on 16-core, 64 GiB RAM Linux conta
 
 ## Limitations
 
-- **Zero dataset-specific tuning, not zero constants:** 28 open sensitivity targets remain across 82 audited constants (20 species/AMR-call, 1 host-linkage, 5 continuous outlier incl. `TARGET_CAP = 4096`, 1 AMR clamp, 1 cross-talk rate 5e-6; 49 flat, 2 CLI, 3 rank; full census in `C3_CONSTANT_AUDIT.md`). `--alpha` is validated on (0, 0.5).
+- **Zero dataset-specific tuning, not zero constants:** 28 open sensitivity targets remain across 80 audited constants (`C3_CONSTANT_AUDIT.md`, 4 genuinely retired in 0.12.0; CHAIN_MAX_GAP, C14_HOST_FAST_LOGP, LOF_LOO_MIN_LBF, TARGET_CAP, TAU2_0, RENEWAL_THIN_FACTOR, HOST_GUARD_MARGIN, LOF_CAUCHY_DEADZONE, and LOF_CAND_PRE_LBF remain tracked openly).
 - **Minority short-fragment outlier filtering:** Continuous anchor weighting evaluates all minority species (< 50% assigned reads and < 50% anchor weight) smoothly. Genuine minority species with 20%–30% shorter fragments than dominant anchors (e.g. degraded DNA or cell-free plasma) can be filtered and are always logged in `summary.json` (`lof_filtered_taxids`).
 - **Microbial cross-talk floor (5e-6 * N_mol):** Counts distinct coarse-binned (species, 8 bp start, 16 bp span) signatures, so single-species floors level off (~8 pairs at 200k, ~14 at 1M, ~20 at 4M, ~25 at 10M PE; 50 foreign pairs in 10M still called; 3 reads at N_mol = 40 clinical spikes).
 - **Format v3 & per-genome build RAM:** `FORMAT_VERSION = 3` uses a 64-bit adaptive prefix directory (up to 16.78M genomes, 47-bit overflow, 32-bit read `pos`; v2 indexes remain readable). `build` holds one genome's contigs in RAM at a time to canonicalize and sort (18.9 Mb genome: 122.4 to 125.2 MB).

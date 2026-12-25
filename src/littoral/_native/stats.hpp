@@ -19,6 +19,7 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#include "types.hpp"
 
 namespace litd {
 
@@ -789,8 +790,11 @@ inline double solve_dtp_lambda(double r, uint32_t T) noexcept {
     return 0.5 * (lo + hi);
 }
 
-// Minimum bulk support (J / 2 for J = 16 genomic blocks) before applying forward-search DTP tail test.
-static constexpr uint32_t DTP_MIN_BULK_BINS = 8U;
+// Wilks likelihood-ratio minimum bulk support ceil(-2 * ln(tail_alpha)) before forward-search DTP tail test.
+inline uint32_t dtp_min_bulk_bins(double tail_alpha) noexcept {
+    const double a = std::clamp(tail_alpha, 1e-12, 0.25);
+    return static_cast<uint32_t>(std::max(4.0, std::ceil(-2.0 * std::log(a))));
+}
 
 // Mode-centered log-space normalizing constant and mean of right-truncated Poisson (0 <= X <= T).
 // Returns mean_le = E[X | 0 <= X <= T] and log_z = log(sum_{c=0}^T lam^c / c!) so that
@@ -1169,10 +1173,11 @@ inline double dtnb_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
         cum_n += hist[c];
         cum_s += static_cast<uint64_t>(c) * hist[c];
     }
+    const uint32_t min_bulk_b = dtp_min_bulk_bins(tail_alpha);
     while (T < H) {
         const uint32_t obs_gt = u32 - cum_n;
         if (obs_gt == 0U) break;
-        if (cum_n >= DTP_MIN_BULK_BINS && cum_s < static_cast<uint64_t>(cum_n) * static_cast<uint64_t>(T)) {
+        if (cum_n >= min_bulk_b && cum_s < static_cast<uint64_t>(cum_n) * static_cast<uint64_t>(T)) {
             const double g_tail = dtnb_tail_log_glrt(cum_n, cum_s, obs_gt, T, phi_pos);
             if (0.5 * std::erfc(std::sqrt(g_tail)) < tail_alpha) break;
         }
@@ -1184,7 +1189,7 @@ inline double dtnb_occupancy_log_glrt(std::vector<uint32_t>& nz_cnts, double b0,
     const uint32_t n_in = cum_n;
     const uint64_t s_in = cum_s;
     const uint32_t n_hi = u32 - n_in;
-    if (T == H && n_hi > 0U && n_in < DTP_MIN_BULK_BINS) {
+    if (T == H && n_hi > 0U && n_in < min_bulk_b) {
         return zinb_occupancy_log_glrt(sum_all, u32, b0, phi_pos);
     }
     const double b_rem = b0 - static_cast<double>(n_hi);
@@ -1277,6 +1282,8 @@ struct BulkCovEstimate {
     uint32_t n_nz = 0;
     uint32_t n_slots = 0;
     double mean_all = 0.0;
+    double clean_frac = 1.0;
+    double lam_mol = 0.0;
 };
 
 // No-switch, no-cap Bonferroni filter for 1-SNP sequencing-error back-mutation hits (3 = 4 - 1
@@ -1321,6 +1328,7 @@ inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
         uint32_t cu = uniq_counts[u], cr = raw_counts[u];
         if (cu > 0U && cr > 0U) { nz_u.push_back(cu); nz_r.push_back(cr); sum_u += cu; sum_r += cr; }
     }
+
     if (nz_r.size() < 16U) { out.n_nz = static_cast<uint32_t>(nz_r.size()); return out; }
     std::sort(nz_u.begin(), nz_u.end());
     const uint32_t med_u0 = nz_u[nz_u.size() / 2];
@@ -1342,8 +1350,41 @@ inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
     for (size_t i = lo; i < hi; ++i) { su_q += nz_u[i]; sr_q += nz_r[i]; }
     const double iqm_u = static_cast<double>(su_q) / static_cast<double>(hi - lo);
     const double iqm_r = static_cast<double>(sr_q) / static_cast<double>(hi - lo);
-    if (iqm_u <= 1.0 || iqm_r <= 0.0) return out;
-    const double p_full = (iqm_u >= 40.0) ? 1.0 : std::exp(-static_cast<double>(n_slots) * std::exp(-iqm_u));
+    const double mc0_d = static_cast<double>(std::max<uint32_t>(1U, mc0));
+    if (iqm_u <= mc0_d || iqm_r <= 0.0) return out;
+    auto trunc_pois_iqm = [&](double lam) noexcept -> double {
+        const double p_ge = poisson_sf(mc0, lam);
+        if (!(p_ge > 0.0)) return mc0_d;
+        const double inv_s = 1.0 / p_ge;
+        double log_p = -lam + mc0_d * std::log(lam) - std::lgamma(mc0_d + 1.0);
+        double pk = std::exp(log_p) * inv_s;
+        double cdf_prev = 0.0;
+        double acc = 0.0;
+        uint32_t k = mc0;
+        for (int step = 0; step < 512 && cdf_prev < 0.75; ++step) {
+            const double cdf_cur = std::min(1.0, cdf_prev + pk);
+            const double ov = std::min(0.75, cdf_cur) - std::max(0.25, cdf_prev);
+            if (ov > 0.0) acc += static_cast<double>(k) * ov;
+            cdf_prev = cdf_cur;
+            if (cdf_prev >= 0.75) break;
+            ++k;
+            pk *= lam / static_cast<double>(k);
+            if (!(pk > 0.0)) break;
+        }
+        return 2.0 * acc;
+    };
+    double lam_u = iqm_u;
+    if (iqm_u < 40.0) {
+        double lo_l = 1e-6, hi_l = std::max(iqm_u * 1.25, iqm_u + 2.0);
+        for (int it = 0; it < 48; ++it) {
+            const double mid = 0.5 * (lo_l + hi_l);
+            if (trunc_pois_iqm(mid) < iqm_u) lo_l = mid;
+            else hi_l = mid;
+        }
+        lam_u = 0.5 * (lo_l + hi_l);
+    }
+    if (lam_u <= 0.0) return out;
+    const double p_full = (lam_u >= 40.0) ? 1.0 : std::exp(-static_cast<double>(n_slots) * std::exp(-lam_u));
     const double dup = (sum_u > 0ULL && sum_r > sum_u) ? (static_cast<double>(sum_r) / static_cast<double>(sum_u)) : 1.0;
     constexpr double IQR_TO_SD = 1.3489795003921634; // exact 2 * Phi^{-1}(0.75)
     const uint32_t q75_u = nz_u[(3 * n) / 4];
@@ -1370,8 +1411,15 @@ inline BulkCovEstimate estimate_bulk_cov_sat(const uint32_t* uniq_counts,
     }
     const uint32_t denom_slots = (n_slots > n_hi) ? (n_slots - n_hi) : 1U;
     out.mean_all = static_cast<double>(sum_r_clean) / static_cast<double>(denom_slots);
+    if (sum_r > 0ULL && n_hi > 0U) {
+        out.clean_frac = std::clamp(
+            (static_cast<double>(sum_r_clean) / static_cast<double>(sum_r)) *
+            (static_cast<double>(n_slots) / static_cast<double>(denom_slots)),
+            0.0, 1.0);
+    }
     const double sig = std::max(iqr_r / IQR_TO_SD, std::sqrt(std::max(1.0, iqm_r * dup)));
-    out.cov = iqm_r;
+    out.lam_mol = lam_u;
+    out.cov = iqm_r * (lam_u / iqm_u);
     out.det = p_full;
     out.se_log = sig / (std::sqrt(static_cast<double>(n)) * iqm_r);
     return out;
@@ -1394,6 +1442,7 @@ struct AniOoaRaw {
     double ani_raw_hi = 1.0;
     double se_log_lo = 0.5;   // exact one-sided Wilson SE in log-ANI space (lower side)
     double se_log_hi = 0.5;   // exact one-sided Wilson SE in log-ANI space (upper side)
+    double d_bio = 0.0;       // associative Gamma-digamma within-core survival log-shift <= 0
 };
 
 struct AniJack {
@@ -1402,6 +1451,9 @@ struct AniJack {
     double ani_jack_lo = 0.5;
     double ani_jack_hi = 1.0;
     double se_jack = 1.0;
+    double se_log_fish = 1.0;
+    double f_ge2 = 0.0;
+    int k_mer_used = 23;
     uint32_t med_u = 0;
     uint32_t min_c_used = 1;
 };
@@ -1516,6 +1568,7 @@ inline AniOoaRaw estimate_ani_ooa_raw(uint64_t sum_y4, uint64_t sum_e4,
         out.p_hi = std::min(1.0, (p_hat + z2 / (2.0 * n_eff) + rad) / (1.0 + z2 / n_eff));
         const double d_tot = ooa_jensen_dlogp(p_hat, rss, see, e2nd, n_frags, dfac, z_het);
         const double d_bio = std::min(0.0, d_tot - std::min(0.0, host_dlogp));
+        out.d_bio = d_bio;
         if (d_bio < 0.0) {
             const double j_mult = std::exp(d_bio);
             out.p_hat *= j_mult;
@@ -1563,6 +1616,7 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
     std::nth_element(nz.begin(), nz.begin() + nz.size() / 2, nz.end());
     uint32_t med = nz[nz.size() / 2];
     out.med_u = med;
+    out.k_mer_used = k_mer;
     const uint32_t min_c = error_slot_min_count(med, sk_size, eps, tail_alpha);
     out.min_c_used = min_c;
     if (min_c > 1U) {
@@ -1588,7 +1642,7 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
         while (T < H) {
             uint32_t obs_gt = (nz_clean > cum_n) ? (nz_clean - cum_n) : 0U;
             if (obs_gt == 0U) break;
-            if (cum_n >= DTP_MIN_BULK_BINS && cum_s > cum_n && cum_s < static_cast<uint64_t>(cum_n) * T) {
+            if (cum_n >= dtp_min_bulk_bins(tail_alpha) && cum_s > cum_n && cum_s < static_cast<uint64_t>(cum_n) * T) {
                 double r_t = static_cast<double>(cum_s) / static_cast<double>(cum_n);
                 double lam_t = solve_dtp_lambda(r_t, T);
                 if (std::isfinite(lam_t) && lam_t > 1e-9) {
@@ -1704,6 +1758,12 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
         out.has_jack = true;
         out.ani_jack = a_full;
         out.se_jack = se_j;
+        out.se_log_fish = (s_tot_f > 0.0)
+            ? std::max(1e-6, std::sqrt(std::max(0.0, var_s)) / (kd * s_tot_f))
+            : 1.0;
+        out.f_ge2 = (!std::isfinite(lam_f) || lam_f >= 40.0)
+            ? 1.0
+            : ((lam_f > 0.0) ? std::clamp(1.0 - (lam_f / std::expm1(lam_f)), 0.0, 1.0) : 0.0);
         out.ani_jack_lo = std::clamp(a_full - t_rank * se_j, 0.5, 1.0);
         out.ani_jack_hi = std::min(1.0, a_full + t_rank * se_j);
     }
@@ -1715,7 +1775,9 @@ inline AniJack estimate_ani_jack(const uint32_t* sk_hits, const uint8_t* sk_blk,
 // whenever eps <= 1 - ani_raw_lo and se_theta_lo > 0.
 inline AniDual finalize_ani_dual(const AniOoaRaw& raw, const AniJack& jack,
                                  double eps_eff, double se_theta_lo, double se_theta_hi,
-                                 double z = ANI_Z_95) noexcept {
+                                 double z = ANI_Z_95,
+                                 uint32_t obs_bins_best = 0U,
+                                 uint32_t tot_bins = 0U) noexcept {
     AniDual out;
     const double eps = std::clamp(eps_eff, 0.0, MAX_DNA_ERR_RATE);
     const double theta = -std::log1p(-eps);
@@ -1751,16 +1813,39 @@ inline AniDual finalize_ani_dual(const AniOoaRaw& raw, const AniJack& jack,
     out.ani_jack_hi = jack.ani_jack_hi;
     out.se_jack = jack.se_jack;
 
+    double jk_lo_u = out.ani_jack_lo;
+    double jk_hi_u = out.ani_jack_hi;
+    if (out.has_jack && raw.p_hat > 0.0 && jack.f_ge2 > 0.0 &&
+        tot_bins > 0U && obs_bins_best > 0U) {
+        const double kd = static_cast<double>(std::max(1, jack.k_mer_used));
+        const double f_bin = std::clamp(static_cast<double>(obs_bins_best) / static_cast<double>(tot_bins), 1e-6, 1.0);
+        const double c_sk = std::pow(std::clamp(out.ani_jack, 0.5, 1.0), kd);
+        const double ani_core = std::pow(std::min(1.0, c_sk / f_bin), 1.0 / kd);
+        const double l_ooa = std::log(std::max(1e-6, out.ani_ooa));
+        const double l_core = std::log(std::max(1e-6, ani_core));
+        const double d_core = std::max(0.0, l_ooa - l_core);
+        const double z_use = std::max(1e-6, z);
+        const double se_lfbin = std::sqrt(std::max(0.0, 1.0 - f_bin) / static_cast<double>(obs_bins_best)) / kd;
+        const double se_tot = std::sqrt(2.0 * jack.se_log_fish * jack.se_log_fish + se_lfbin * se_lfbin);
+        if (d_core > z_use * se_tot) {
+            const double sr = (z_use * se_tot) / d_core;
+            const double gamma_core = (jack.f_ge2 * jack.f_ge2) * (1.0 - sr * sr);
+            const double net_shift = std::max(0.0, ((kd - 1.0) / (2.0 * kd)) * gamma_core * d_core + std::log(f_bin) / kd);
+            if (net_shift > 0.0) {
+                const double mult = std::exp(-net_shift);
+                jk_lo_u = std::clamp(jk_lo_u * mult, 0.5, 1.0);
+                jk_hi_u = std::clamp(jk_hi_u * mult, jk_lo_u, 1.0);
+            }
+        }
+    }
+
     const double ooa_hi_c = out.ani_hi_call;
-    if (out.has_jack && (out.ani_jack_hi < ooa_hi_c || out.ani_jack_lo > ooa_hi_c)) {
-        // Exact projection of ani_ooa onto [ani_jack_lo, ani_jack_hi]: keeps out.ani inside the
-        // jackknife interval so noisy low-depth med=1 estimates never drag a 0.99+ OOA match below
-        // cutoff when ani_jack_hi >= cutoff still supports species rank.
-        out.ani = std::clamp(out.ani_ooa, out.ani_jack_lo, out.ani_jack_hi);
-        out.ani_lo = out.ani_jack_lo;
-        out.ani_hi = out.ani_jack_hi;
-        out.ani_lo_call = (out.ani_jack_lo > ooa_hi_c) ? out.ani_jack_lo : out.ani_ooa_lo;
-        out.ani_hi_call = out.ani_jack_hi;
+    if (out.has_jack && (jk_hi_u < ooa_hi_c || jk_lo_u > ooa_hi_c)) {
+        out.ani = std::clamp(out.ani_ooa, jk_lo_u, jk_hi_u);
+        out.ani_lo = jk_lo_u;
+        out.ani_hi = jk_hi_u;
+        out.ani_lo_call = (jk_lo_u > ooa_hi_c) ? jk_lo_u : out.ani_ooa_lo;
+        out.ani_hi_call = jk_hi_u;
         out.se = std::max(1e-4, out.se_jack);
     } else {
         out.ani = out.ani_ooa;
@@ -3453,7 +3538,7 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
 //      mu_bar_{-s}, Kish effective anchor count K_eff = 1 / sum(omega_a^2),
 //      between-species covariance S_B shrunk in Zellner's W-metric (B_0 = ETA_0 * W,
 //      ETA_0 = 0.03, NU_0 = 4.0), and exact Woodbury marginalization of a shared
-//      foreign-library shift psi ~ N(0, TAU2_0 * W + B / K_eff) (TAU2_0 = 0.35) vs
+//      foreign-library shift psi ~ N(0, (1 / d_act) * W + B / K_eff) (Zellner unit-info) vs
 //      native N(0, B / K_eff) across minority subsets (read share < 0.5, >= 16 scored
 //      fragments, candidate prefilter lbf1 > 0.5, leave-one-out member log-BF >= ln(10),
 //      and --alpha-monotone cluster bar ln((M_cand / ALPHA_FDR) * max(0.1, alpha_fdr / ALPHA_FDR))
@@ -3485,11 +3570,15 @@ struct LofFragRec {
 };
 
 struct LofSpeciesAcc {
-    static constexpr size_t TARGET_CAP = 4096U;
-    static constexpr size_t COMPACT_TRIG = 16384U;
+    static constexpr size_t TARGET_CAP = static_cast<size_t>(MAX_GENOME_BINS);
+    static constexpr size_t COMPACT_TRIG = 4U * TARGET_CAP;
 
     uint32_t stride_mask = 0U;
     std::vector<LofFragRec> recs;
+
+    inline double distinct_est() const noexcept {
+        return static_cast<double>(recs.size()) * static_cast<double>(static_cast<uint64_t>(stride_mask) + 1ULL);
+    }
 
     inline bool accepts(const LofFragRec& r) const noexcept {
         return ((r.ref_start_q ^ static_cast<uint32_t>(r.ref_span_q)) & stride_mask) == 0U;
@@ -3637,10 +3726,7 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     static constexpr double MAX_MINORITY_SHARE = 0.50;
     static constexpr double ETA_0 = 0.03;
     static constexpr double NU_0 = 4.0;
-    static constexpr double TAU2_0 = 0.35;
     static constexpr double MIN_CAND_LBF1 = 0.5;
-    static constexpr double LN_10 = 2.302585092994046;
-    static constexpr double ALPHA_LOF = 0.01;
 
     uint32_t m_cand = 0U;
     double tot_em_all = 0.0;
@@ -3674,8 +3760,10 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         const size_t n_v = sp_acc[s].recs.size();
         if (n_v >= MIN_CAND_FRAGS && sp_em_reads[s] > 0.0) {
             const double p_s = sp_em_reads[s] / tot_em_all;
-            const double w_s = (p_s / (p_s + p_half)) *
-                               (static_cast<double>(n_v) / (static_cast<double>(n_v) + N0_INFO));
+            const double u_p = p_s / (p_s + p_half);
+            const double n_est = sp_acc[s].distinct_est();
+            const double u_n = n_est / (n_est + N0_INFO);
+            const double w_s = u_p * u_n;
             if (w_s > 0.0) {
                 w_raw[s] = w_s;
                 w_sum += w_s;
@@ -3695,7 +3783,7 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     std::vector<double> w_tilde(ns, 0.0);
     for (uint32_t s : active_sp) w_tilde[s] = w_raw[s] / w_sum;
 
-    // 2. Weighted GC-stratified empirical CDFs (species with >= 64 records contribute up to 2048 records weighted by w_tilde[a]/take_a).
+    // 2. Weighted GC-stratified empirical CDFs (species with >= 64 records contribute all retained records weighted by w_tilde[a]/n_v).
     std::vector<lof_detail::WtVal> raw_strata[3][12];
     size_t n_cdf_contributors = 0U;
     for (uint32_t a : active_sp) {
@@ -3703,15 +3791,11 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         const size_t n_v = v.size();
         if (n_v < MIN_STRATUM_RECS) continue;
         ++n_cdf_contributors;
-        const size_t take = std::min<size_t>(n_v, 2048U);
-        const double rec_w = w_tilde[a] / static_cast<double>(take);
-        for (size_t k = 0; k < take; ++k) {
-            const size_t idx_k = (n_v > take)
-                ? static_cast<size_t>(((static_cast<double>(k) + 0.5) * static_cast<double>(n_v)) / static_cast<double>(take))
-                : k;
-            const auto& r = v[idx_k];
+        const double rec_w = w_tilde[a] / static_cast<double>(n_v);
+        const double rec_eff = w_raw[a] * w_raw[a];
+        for (size_t k = 0; k < n_v; ++k) {
+            const auto& r = v[k];
             const int st = lof_detail::gc_stratum(r.gc);
-            const double rec_eff = w_raw[a];
             raw_strata[0][st].push_back({static_cast<double>(r.ins), rec_w, rec_eff});
             raw_strata[1][st].push_back({static_cast<double>(r.q_hi), rec_w, rec_eff});
             raw_strata[2][st].push_back({static_cast<double>(r.q_lo), rec_w, rec_eff});
@@ -3850,11 +3934,18 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     const double dof_w = (sum_om2_over_df > 1e-12) ? (1.0 / sum_om2_over_df) : 64.0;
     if (dof_w <= 32.0) return rejected;
 
+    int d_act = 0;
+    for (int d_i = 0; d_i < 6; ++d_i) {
+        if (w_emp[d_i * 6 + d_i] > 1e-6) ++d_act;
+    }
+    if (d_act <= 0) return rejected;
+    const double d_act_d = static_cast<double>(d_act);
+    // Zellner (1986) unit-information prior: E[||psi||_{W^-1}^2] = 1 split isotropically across d_act active coordinates.
+    const double tau2_uip = 1.0 / d_act_d;
+
     lof_detail::Mat6 W = lof_detail::mat6_add(w_emp, lof_detail::mat6_eye(1.0),
                                               dof_w / (dof_w + 6.0), 6.0 / (dof_w + 6.0));
 
-    // Smooth 1-step Cauchy M-estimator reweighting in W-metric so minority foreign contaminants
-    // with large mean shifts cannot pull mu_bar or inflate between-species covariance S_B.
     {
         lof_detail::Vec6 z0{}, dx0{};
         z0.fill(0.0);
@@ -3871,8 +3962,8 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
                         d2 += dr * W_inv[r_i * 6 + c_i] * (anc_stats[a_i].mu[c_i] - mu_bar[c_i]);
                     }
                 }
-                const double d2_ex = std::max(0.0, d2 - 18.0 * ETA_0);
-                const double denom = 1.0 + d2_ex / (6.0 * TAU2_0);
+                const double d2_ex = std::max(0.0, d2 - 3.0 * d_act_d * ETA_0);
+                const double denom = 1.0 + d2_ex;
                 rob_wt[a_i] = anc_stats[a_i].wt / (denom * denom);
                 rob_sum += rob_wt[a_i];
             }
@@ -3912,7 +4003,7 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     lof_detail::Mat6 V1{}, V0{};
     for (int i = 0; i < 36; ++i) {
         V1[i] = inv_keff * B[i];
-        V0[i] = TAU2_0 * W[i] + V1[i];
+        V0[i] = tau2_uip * W[i] + V1[i];
     }
     // Marginalize zero-variance constant coordinates (e.g. SRA-lite constant-Phred Q=30 reads)
     // so degenerate quality dimensions contribute zero phantom Occam penalty to insert-size LBF.
@@ -4028,6 +4119,8 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     double cur_lbf = 0.0;
     double cur_share = 0.0;
 
+    static constexpr double LOF_LOO_MIN_LBF = 2.302585092994046; // ln(10)
+    const double loo_min_lbf = LOF_LOO_MIN_LBF;
     for (size_t i = 0; i < items.size(); ++i) {
         if (items[i].lbf1 <= MIN_CAND_LBF1) continue;
         if (!(cur_share + items[i].share < MAX_MINORITY_SHARE)) continue;
@@ -4036,7 +4129,7 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         for (int j = 0; j < 6; ++j) h_try[j] = h_cur[j] + items[i].h[j];
         double try_lbf = 0.0;
         if (!subset_ln_bf(J_try, h_try, try_lbf)) continue;
-        if ((s0_idx.empty() && try_lbf >= LN_10) || (!s0_idx.empty() && (try_lbf - cur_lbf) >= LN_10)) {
+        if ((s0_idx.empty() && try_lbf >= loo_min_lbf) || (!s0_idx.empty() && (try_lbf - cur_lbf) >= loo_min_lbf)) {
             s0_idx.push_back(i);
             J_cur = J_try;
             h_cur = h_try;
@@ -4062,7 +4155,7 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
                 h_rem.fill(0.0);
                 without_lbf = 0.0;
             }
-            if ((cur_lbf - without_lbf) < LN_10) {
+            if ((cur_lbf - without_lbf) < loo_min_lbf) {
                 cur_share = std::max(0.0, cur_share - items[i].share);
                 s0_idx.erase(s0_idx.begin() + static_cast<std::ptrdiff_t>(p));
                 J_cur = J_rem;
@@ -4075,8 +4168,8 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     }
 
     const double eff_alpha = std::clamp(alpha_fdr, 1e-12, 0.5);
-    const double alpha_scale = std::max(0.1, eff_alpha / ALPHA_LOF);
-    const double min_cluster_lbf = std::log((static_cast<double>(m_cand) / ALPHA_LOF) * alpha_scale);
+    const double alpha_scale = std::max(0.1, eff_alpha / ALPHA_FDR);
+    const double min_cluster_lbf = std::log((static_cast<double>(m_cand) / ALPHA_FDR) * alpha_scale);
     if (s0_idx.empty() || cur_lbf < min_cluster_lbf) return rejected;
 
     for (size_t i : s0_idx) rejected[items[i].sp] = 1U;

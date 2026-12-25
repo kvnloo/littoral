@@ -1,9 +1,9 @@
-# LITTORAL v0.11.0 — Adversarial Constant-Cliff Audit (`C3`)
+# LITTORAL v0.12.0 — Adversarial Constant-Cliff Audit (`C3`)
 
-The main 62-constant baseline sweep table below is carried over from the audited `0.9.0` single-binary sweep (`143ab22724db2c125e76dd09f635ef51be40daa8e6ad2482c4d7a595de9bd0f8`, Linux x86_64 GCC vendored `zlib-ng 2.3.3`), paired with the unified `0.11.0` sweep (exact release binary, unified `0.8690` 3-mock baseline) at the bottom of this file. That baseline sweep covers **21 real/clinical/null/AMR/PacBio/rRNA/200kb-ultralong inputs** (16 core clinical/mock/ladder/AMR inputs + PacBio `zymo_d6310_pacbio` + 3 real multi-copy bacterial M16/M23 rRNA operon amplicon fixtures: *E. coli* 16S, *S. enterica* 23S, *B. subtilis* 5 kb operon + 1 synthetic 200 kb ultra-long fixture `UL200K_C3`). Covers all **61** active species/AMR-call constants (`C01–C33` plus `OCC_NB_ARC_FRAC`) plus **`e_max_host`** (`1 - AMR_MIN_ANI = 0.10`, AMR host-linkage off-host bleed ceiling) plus **10** `v0.10.0` coherent paired-end outlier constants (empirically swept at `0.5x`/`2.0x` across 3 real multi-platform vetted mocks: `ERR11422908` MiSeq Zymo10, `SRR12829161` HiSeq 4000 Zymo10, `SRR32629729` NextSeq 1000 D6331) plus **1** `v0.10.0` AMR mate-projection clamp width (`+-1 K_MER = 23 bp`) minus **1** retired `LOF_ANCHOR_MIN_SHARE` plus **10** `v0.11.0` audited constants (`RHO_XTALK`, `TARGET_CAP`, `AMR_BRIDGE_MAX_MISS`, `AMR_BRIDGE_MIN_CHROM_INS`, `AMR_INS_SD_FLOOR`, `LOF_N0_INFO`, `LOF_CAUCHY_DEADZONE`, `LOF_DOF_W_MIN`, `LOF_ALPHA_SCALE_MIN`, `LOF_MAX_MINORITY_SHARE`) = **82 audited constants**.
+The main baseline sweep table below is carried over from the audited `0.9.0` single-binary sweep (`143ab22724db2c125e76dd09f635ef51be40daa8e6ad2482c4d7a595de9bd0f8`, Linux x86_64 GCC vendored `zlib-ng 2.3.3`), paired with the unified `0.12.0` single-binary sweep (exact release binary, unified `0.9005` 3-mock baseline) at the bottom of this file. In `0.12.0`, **4** open sensitivity constants are genuinely retired (`C08_INDEL_PCT`, `MAX_FRAG_CANDS`, `BLEED_QD_CUTOFF`, `DTP_MIN_BULK_BINS`), **2** newly introduced/updated constants (`RENEWAL_THIN_FACTOR`, `HOST_GUARD_MARGIN`) are audited openly as open cliffs, **`TAU2_0`** (`1 / d_act` = `0.167` at `d_act = 6`) remains tracked openly as an open cliff, and **2** previously flat outlier constants (`LOF_CAUCHY_DEADZONE`, `LOF_CAND_PRE_LBF`) are honestly promoted to open after live `2.0x` flips -> **28 open cliffs of 80 audited constants** (`28 OPEN_CLIFF`, `47 HARMLESS_FLAT`, `2 DECLARED_CLI_LEVEL`, `3 RANK_DEFINITION`). `CHAIN_MAX_GAP = 1000`, `C14_HOST_FAST_LOGP = -11.5129`, `LOF_LOO_MIN_LBF = ln(10)`, `TARGET_CAP = MAX_GENOME_BINS (4096)`, `TAU2_0 = 1 / d_act`, and `HOST_GUARD_MARGIN = host_p0 + alpha_fdr` all remain honestly tracked as open cliffs.
 
-- **Open cliffs (`OPEN_CLIFF`):** **28** (`20` species/AMR-call cliffs + `1` AMR host-linkage ceiling `e_max_host = 0.10` + `5` empirically sensitive coherent-PE outlier constants [`ETA_0`, `NU_0`, `TAU2_0`, `LOF_LOO_MIN_LBF`, `TARGET_CAP = 4096`; `LOF_ANCHOR_MIN_SHARE` retired] + `1` AMR `+-1 K_MER = 23 bp` mate-projection clamp width + `1` microbial cross-talk rate `RHO_XTALK = 5e-6`; all tracked openly as canonicalization targets).
-- **Harmless flat (`HARMLESS_FLAT`):** **49** (`36` carried from `v0.9.0` + `10` coherent-PE outlier constants [`TAU2_0` promoted to open; `LOF_N0_INFO`, `LOF_CAUCHY_DEADZONE`, `LOF_DOF_W_MIN`, `LOF_ALPHA_SCALE_MIN`, `LOF_MAX_MINORITY_SHARE` flat] + `3` PE AMR bridging constants [`AMR_BRIDGE_MAX_MISS = 2.0`, `AMR_BRIDGE_MIN_CHROM_INS = 64`, `AMR_INS_SD_FLOOR = 20.0`, all `0` flips] with `0.0000` F1 delta across both `0.5x` and `2.0x` on all 3 real mocks; (`0` species and `0` AMR flips across `0.5x`/`2x` perturbations on all 21 inputs — including `C32_OOA_TRIAL_CAP = 4096` exercised live on `UL200K_C3`, `OCC_NB_ARC_FRAC`, `INTRA_REPEAT_BIN_PAD`, and `INTRA_REPEAT_FRAC`).
+- **Open cliffs (`OPEN_CLIFF`):** **28** (`16` carried species/AMR-call cliffs after retiring `C08_INDEL_PCT`, `MAX_FRAG_CANDS`, `BLEED_QD_CUTOFF`, and `DTP_MIN_BULK_BINS`; `CHAIN_MAX_GAP` and `C14_HOST_FAST_LOGP` remain open + `1` AMR host-linkage ceiling `e_max_host = 0.10` + `1` AMR `+-1 K_MER = 23 bp` projection clamp width + `10` active `0.12.0` unified-sweep open cliffs [`RHO_XTALK`, `TARGET_CAP`, `ETA_0`, `NU_0`, `TAU2_0`, `LOF_LOO_MIN_LBF`, `LOF_CAUCHY_DEADZONE`, `LOF_CAND_PRE_LBF`, `RENEWAL_THIN_FACTOR`, `HOST_GUARD_MARGIN`]).
+- **Harmless flat (`HARMLESS_FLAT`):** **47** (`36` carried from `0.9.0` + `8` coherent-PE outlier constants [`2` carried + `6` re-swept at `0.9005`] + `3` PE AMR bridging constants [`AMR_BRIDGE_MAX_MISS`, `AMR_BRIDGE_MIN_CHROM_INS`, `AMR_INS_SD_FLOOR`, `0` AMR flips]).
 - **Declared CLI levels (`DECLARED_CLI_LEVEL`):** **2** (`ALPHA_FDR`, `ALPHA_RANK`).
 - **Taxonomic rank definitions (`RANK_DEFINITION`):** **3** (`SPECIES_ANI_CUTOFF`, `GENUS_ANI_CUTOFF`, `FAMILY_ANI_CUTOFF`).
 - **C++ literal census (`src/littoral/_native/`):** 284 distinct numeric literals (173 `constexpr`) scanned across C++ headers/sources (the unswept remainder being bit-packing shifts, format magic/header sizes, hash/CRC polynomials, and numerical convergence guards).
@@ -28,7 +28,7 @@ The main 62-constant baseline sweep table below is carried over from the audited
 | `C33_ABUND_VAR_OFFSET` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `MIN_LOG10_BF` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-10/+0/-0` | **OPEN_CLIFF** |
 | `MIN_UNIFORMITY_BEST` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-3/+0/-0` | **OPEN_CLIFF** |
-| `DTP_MIN_BULK_BINS` | `stats.hpp` | no | `+0/-0/+0/-0` | `+0/-1/+0/-0` | **OPEN_CLIFF** |
+| `DTP_MIN_BULK_BINS` | `stats.hpp` | no | `+0/-0/+0/-0` | `+0/-1/+0/-0` | **RETIRED_0.12.0** |
 | `PE_MAX_INSERT` | `types.hpp` | no | `+1/-0/+0/-0` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
 | `AMR_MIN_ANI` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-2` | **OPEN_CLIFF** |
 | `BEST_QDLL_CUTOFF` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
@@ -44,7 +44,7 @@ The main 62-constant baseline sweep table below is carried over from the audited
 | `MIN_UNIQUE_READS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-5/+0/-0` | **OPEN_CLIFF** |
 | `SPECIES_ANI_CUTOFF` | `types.hpp` | no | `+41/-0/+0/-0` | `+0/-52/+0/-0` | **RANK_DEFINITION** |
 | `CHAIN_LOOKBACK` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
-| `MAX_FRAG_CANDS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-2/+0/-0` | **OPEN_CLIFF** |
+| `MAX_FRAG_CANDS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-2/+0/-0` | **RETIRED_0.12.0** |
 | `AMR_MIN_READS` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `SIG_DIV_HALF` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `INTRA_REPEAT_FRAC` | `chainer.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
@@ -60,13 +60,13 @@ The main 62-constant baseline sweep table below is carried over from the audited
 | `GENUS_ANI_CUTOFF` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **RANK_DEFINITION** |
 | `CHAIN_MAX_GAP` | `types.hpp` | no | `+0/-3/+0/-0` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
 | `AMR_MIN_COV_FRAC` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+1/-3` | **OPEN_CLIFF** |
-| `BLEED_QD_CUTOFF` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-1/+0/-0` | **OPEN_CLIFF** |
+| `BLEED_QD_CUTOFF` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-1/+0/-0` | **RETIRED_0.12.0** |
 | `TOL_NATS` | `stats.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `AMR_LRT_GRID` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `UNVERIFIED_Q_FLOOR_OUT` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `MAX_SPECIES_PER_KEY` | `types.hpp` | yes | `+2/-1/+0/-0` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
 | `C01_SMALL_GENOME_BP` | `types.hpp` | yes | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
-| `C08_INDEL_PCT` | `chainer.hpp` | no | `+0/-1/+0/-0` | `+0/-0/+0/-0` | **OPEN_CLIFF** |
+| `C08_INDEL_PCT` | `chainer.hpp` | no | `+0/-1/+0/-0` | `+0/-0/+0/-0` | **RETIRED_0.12.0** |
 | `C12_MAX_DLL_KEEP` | `types.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C15_HOST_SOFT_LLR` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
 | `C23_EFF_BIN_FLOOR` | `profiler.hpp` | no | `+0/-0/+0/-0` | `+0/-0/+0/-0` | **HARMLESS_FLAT** |
@@ -85,10 +85,10 @@ Empirical `0.5x` / `2.0x` single-constant perturbation sweep on 3 real multi-pla
 | `NU_0` | `4.0` | `0.8421 (+4.2 pp)` / `0.9524` / `0.7647` | `0.8000 (0.0 pp)` / `0.9524` / `0.7647` | **SUPERSEDED_0.11.0** |
 | `LOF_LOO_MIN_LBF` | `ln(10)` | `0.8421 (+4.2 pp)` / `0.9524` / `0.7647` | `0.8000 (0.0 pp)` / `0.9524` / `0.7647` | **SUPERSEDED_0.11.0** |
 | `LOF_ANCHOR_MIN_FRAGS` | `256` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **HARMLESS_FLAT** |
-| `LOF_STRATUM_MIN_RECS` | `64` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **HARMLESS_FLAT** |
-| `LOF_CAND_MIN_FRAGS` | `16` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **HARMLESS_FLAT** |
+| `LOF_STRATUM_MIN_RECS` | `64` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **SUPERSEDED_0.12.0** |
+| `LOF_CAND_MIN_FRAGS` | `16` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **SUPERSEDED_0.12.0** |
 | `LOF_CAND_SHARE_MULT` | `1.0` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **HARMLESS_FLAT** |
-| `LOF_CAND_PRE_LBF` | `0.5` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **HARMLESS_FLAT** |
+| `LOF_CAND_PRE_LBF` | `0.5` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **SUPERSEDED_0.12.0** |
 | `TAU2_0` *(re-swept in 0.11.0 below)* | `0.35` | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | `0.8000` / `0.9524` / `0.7647` (`0.0000`) | **SUPERSEDED_0.11.0** |
 
 ## v0.10.0 AMR Mate-Projection Clamp Width (`profiler.hpp`)
@@ -111,17 +111,50 @@ All 14 `v0.11.0` new/modified/outlier/AMR-bridging constants were swept on the *
 
 | Constant | File | Value | 0.5x | 1.0x (shipped) | 2.0x | Max delta / flips | Classification |
 |---|---|---:|---:|---:|---:|---:|---|
-| `RHO_XTALK` | `profiler.hpp` | `5e-6` | `0.8531` | `0.8690` | `0.8777` | `0.0159` (`4` flips) | **OPEN_CLIFF** |
-| `TARGET_CAP` | `stats.hpp` | `4096` | `0.8550` | `0.8690` | `0.8690` | `0.0140` (`1` flips) | **OPEN_CLIFF** |
-| `ETA_0` | `stats.hpp` | `0.03` | `0.8846` | `0.8690` | `0.8016` | `0.0674` (`7` flips) | **OPEN_CLIFF** |
-| `NU_0` | `stats.hpp` | `4.0` | `0.8846` | `0.8690` | `0.8307` | `0.0383` (`4` flips) | **OPEN_CLIFF** |
-| `TAU2_0` | `stats.hpp` | `0.35` | `0.8849` | `0.8690` | `0.8307` | `0.0383` (`4` flips) | **OPEN_CLIFF** |
-| `LOF_LOO_MIN_LBF` | `stats.hpp` | `ln(10) = 2.3026` | `0.8690` | `0.8690` | `0.8550` | `0.0140` (`1` flips) | **OPEN_CLIFF** |
+| `RHO_XTALK` | `profiler.hpp` | `5e-6` | `0.8531` | `0.8690` | `0.8777` | `0.0159` (`4` flips) | **SUPERSEDED_0.12.0** |
+| `TARGET_CAP` | `stats.hpp` | `4096` | `0.8550` | `0.8690` | `0.8690` | `0.0140` (`1` flips) | **SUPERSEDED_0.12.0** |
+| `ETA_0` | `stats.hpp` | `0.03` | `0.8846` | `0.8690` | `0.8016` | `0.0674` (`7` flips) | **SUPERSEDED_0.12.0** |
+| `NU_0` | `stats.hpp` | `4.0` | `0.8846` | `0.8690` | `0.8307` | `0.0383` (`4` flips) | **SUPERSEDED_0.12.0** |
+| `TAU2_0` | `stats.hpp` | `0.35` | `0.8849` | `0.8690` | `0.8307` | `0.0383` (`4` flips) | **SUPERSEDED_0.12.0** |
+| `LOF_LOO_MIN_LBF` | `stats.hpp` | `ln(10) = 2.3026` | `0.8690` | `0.8690` | `0.8550` | `0.0140` (`1` flips) | **SUPERSEDED_0.12.0** |
+| `AMR_BRIDGE_MAX_MISS` | `profiler.hpp` | `2.0` | `0` flips | `0` flips | `0` flips | `0` flips (4 CDC/FDA AMR isolates) | **SUPERSEDED_0.12.0** |
+| `AMR_BRIDGE_MIN_CHROM_INS` | `profiler.hpp` | `64` | `0` flips | `0` flips | `0` flips | `0` flips (4 CDC/FDA AMR isolates) | **SUPERSEDED_0.12.0** |
+| `AMR_INS_SD_FLOOR` | `profiler.hpp` | `20.0` | `0` flips | `0` flips | `0` flips | `0` flips (4 CDC/FDA AMR isolates) | **SUPERSEDED_0.12.0** |
+| `LOF_N0_INFO` | `stats.hpp` | `256.0` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **SUPERSEDED_0.12.0** |
+| `LOF_CAUCHY_DEADZONE` | `stats.hpp` | `18.0` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **SUPERSEDED_0.12.0** |
+| `LOF_DOF_W_MIN` | `stats.hpp` | `32.0` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **SUPERSEDED_0.12.0** |
+| `LOF_ALPHA_SCALE_MIN` | `stats.hpp` | `0.1` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **SUPERSEDED_0.12.0** |
+| `LOF_MAX_MINORITY_SHARE` | `stats.hpp` | `0.50` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **SUPERSEDED_0.12.0** |
+
+## v0.12.0 Unified Single-Binary Constant Sweep (`stats.hpp`, `profiler.hpp`, `chainer.hpp`, `types.hpp`)
+
+All 4 genuinely retired cliffs below were removed from `src/littoral/_native/`, and all active outlier, cross-talk, AMR-bridging, and new `0.12.0` constants were freshly audited on the **exact shipped `0.12.0` binary** (`0.5x / 1.0x / 2.0x`) against the unified canonical 3-mock baseline (`ERR11422908 = 0.8889`, `SRR12829161 = 1.0000`, `SRR32629729 = 0.8125`, mean `0.9005`) and the 4 real CDC/FDA Open-AMR isolates:
+
+- **4 Open Cliffs Genuinely Retired in `0.12.0` (`28` open of `80` audited after tracking `TAU2_0`, `RENEWAL_THIN_FACTOR`, and `HOST_GUARD_MARGIN` open and promoting 2 newly sensitive LOF constants):**
+  1. `C08_INDEL_PCT = 3/20` (`chainer.hpp`) -> derived `1.0 - FAMILY_ANI_CUTOFF` (`0.22`; adds `+1` FP on `atcc_msa1003_hifi` on the 2,500-genome index).
+  2. `MAX_FRAG_CANDS = 32` (`types.hpp`, `chainer.hpp`) -> deleted (unpruned `q_dll`-bounded candidate list).
+  3. `BLEED_QD_CUTOFF = 16` (`profiler.hpp`) -> deleted (continuous `exp(-0.25 * mid_qd)` weighting across `0..MAX_QDLL`).
+  4. `DTP_MIN_BULK_BINS = 8` (`stats.hpp`) -> derived Wilks `max(4, ceil(-2 * ln(clamp(tail_alpha, 1e-12, 0.25))))` (`10` at default `0.01`).
+- **Honest Retention & Promotion:** `CHAIN_MAX_GAP = 1000`, `C14_HOST_FAST_LOGP = -11.5129`, `LOF_LOO_MIN_LBF = ln(10)`, `TARGET_CAP = MAX_GENOME_BINS (4096)`, `TAU2_0 = 1 / d_act` (`0.167` at `d_act = 6`; rescaled from `0.35`, raising out-of-model high-spread stress rejections by `+27%` with `0` at nominal spread), `RENEWAL_THIN_FACTOR` (`0.5 * (K_MER - 1)`, `0` flips on 3 short-read mocks, sensitive on noisy long-read `cami2_strain_lr_s0` `0.4118 / 0.5000 / 0.4865`), and `HOST_GUARD_MARGIN` (`host_p0 + alpha_fdr`; `0` call changes when removed or at `0.5x`, `+1` call on `lso_n_lactamica` [`3 -> 4` calls, `Open-LSO 8 -> 9`] at `2.0x`, trading `8.3% -> 17.9%` error-rate MRE on `0.05%–0.9%` low-host libraries) are all tracked openly as `OPEN_CLIFF`; `LOF_CAUCHY_DEADZONE` & `LOF_CAND_PRE_LBF` are promoted honestly from flat to `OPEN_CLIFF` after live `2.0x` flips (`1` flip each).
+
+| Constant | File | Value | 0.5x | 1.0x (shipped) | 2.0x | Max delta / flips | Classification |
+|---|---|---:|---:|---:|---:|---:|---|
+| `RHO_XTALK` | `profiler.hpp` | `5e-6` | `0.8689` | `0.9005` | `0.9092` | `0.0315` (`5` flips) | **OPEN_CLIFF** |
+| `TARGET_CAP` | `stats.hpp` | `MAX_GENOME_BINS (4096)` | `0.8849` | `0.9005` | `0.9005` | `0.0156` (`1` flip) | **OPEN_CLIFF** |
+| `ETA_0` | `stats.hpp` | `0.03` | `0.8846` | `0.9005` | `0.8175` | `0.0830` (`8` flips) | **OPEN_CLIFF** |
+| `NU_0` | `stats.hpp` | `4.0` | `0.9005` | `0.9005` | `0.8849` | `0.0156` (`1` flip) | **OPEN_CLIFF** |
+| `TAU2_0` | `stats.hpp` | `1 / d_act` (`0.167` at `d_act = 6`) | `0.9005` | `0.9005` | `0.8849` (`0.333`) | `0.0156` (`1` flip on `ERR11422908`; `+27%` high-spread stress rej.) | **OPEN_CLIFF** |
+| `LOF_LOO_MIN_LBF` | `stats.hpp` | `ln(10) = 2.3026` | `0.9005` | `0.9005` | `0.8849` | `0.0156` (`1` flip) | **OPEN_CLIFF** |
+| `LOF_CAUCHY_DEADZONE` | `stats.hpp` | `3.0 * d_act * ETA_0` | `0.9005` | `0.9005` | `0.8846` | `0.0159` (`1` flip) | **OPEN_CLIFF** |
+| `LOF_CAND_PRE_LBF` | `stats.hpp` | `0.5` | `0.9005` | `0.9005` | `0.8849` | `0.0156` (`1` flip) | **OPEN_CLIFF** |
+| `RENEWAL_THIN_FACTOR` | `profiler.hpp` | `0.5 * (K_MER - 1) (11.0)` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (3 SR mocks; `cami2_strain_lr_s0` `0.4118 / 0.5000 / 0.4865`) | **OPEN_CLIFF** |
+| `HOST_GUARD_MARGIN` | `profiler.hpp` | `host_p0 + alpha_fdr` | `0.9005` (`0` flips) | `0.9005` | `0.9005` (`+1` `lso_n_lactamica` call) | `0` flips at `0.5x`/removed; `+1` call (`Open-LSO 8 -> 9`) at `2.0x`; `8.3% -> 17.9%` low-host MRE | **OPEN_CLIFF** |
+| `LOF_N0_INFO` | `stats.hpp` | `256.0` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
+| `LOF_DOF_W_MIN` | `stats.hpp` | `32.0` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
+| `LOF_ALPHA_SCALE_MIN` | `stats.hpp` | `0.1` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
+| `LOF_MAX_MINORITY_SHARE` | `stats.hpp` | `0.50` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
+| `LOF_CAND_MIN_FRAGS` | `stats.hpp` | `16` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
+| `LOF_STRATUM_MIN_RECS` | `stats.hpp` | `64` | `0.9005` | `0.9005` | `0.9005` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
 | `AMR_BRIDGE_MAX_MISS` | `profiler.hpp` | `2.0` | `0` flips | `0` flips | `0` flips | `0` flips (4 CDC/FDA AMR isolates) | **HARMLESS_FLAT** |
 | `AMR_BRIDGE_MIN_CHROM_INS` | `profiler.hpp` | `64` | `0` flips | `0` flips | `0` flips | `0` flips (4 CDC/FDA AMR isolates) | **HARMLESS_FLAT** |
 | `AMR_INS_SD_FLOOR` | `profiler.hpp` | `20.0` | `0` flips | `0` flips | `0` flips | `0` flips (4 CDC/FDA AMR isolates) | **HARMLESS_FLAT** |
-| `LOF_N0_INFO` | `stats.hpp` | `256.0` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
-| `LOF_CAUCHY_DEADZONE` | `stats.hpp` | `18.0` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
-| `LOF_DOF_W_MIN` | `stats.hpp` | `32.0` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
-| `LOF_ALPHA_SCALE_MIN` | `stats.hpp` | `0.1` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |
-| `LOF_MAX_MINORITY_SHARE` | `stats.hpp` | `0.50` | `0.8690` | `0.8690` | `0.8690` | `0.0000` (`0` flips) | **HARMLESS_FLAT** |

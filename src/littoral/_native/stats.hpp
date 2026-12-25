@@ -3435,29 +3435,29 @@ inline EmResult run_ec_em(const std::vector<EquivClass>& ecs, uint32_t n_entitie
 }
 
 // ============================================================================
-// Seed-Free Coherent Shared-Library Physical Fragment-Law Engine (E4a)
+// Seed-Free Coherent Shared-Library Physical Fragment-Law Engine
 // ============================================================================
 //
 // Identifies post-library cross-talk / lane-bleed species from physical
 // paired-end fragment exchangeability (concordant insert span and mate-symmetric
 // error-equivalent Phred qualities stratified by fragment GC), with zero hash
-// functions and zero random seeds:
-//   1. Exact order- & thread-invariant deduplication and associative dyadic
+// functions, zero random seeds, and continuous abundance-information anchor
+// weighting (no 0.5%, 256-fragment, or 1/M hard anchor/candidate step):
+//   1. Order- & thread-invariant deduplication and associative dyadic
 //      chromosome-coordinate thinning ((ref_start_q ^ ref_span_q) & (2^L - 1) == 0),
-//      mathematically guaranteed to converge to the unique U_{L*} regardless of
-//      input read permutation or worker thread scheduling.
-//   2. Native-anchor selection (species with >= 0.5% microbial share and >= 256
-//      deduplicated fragments) and minority non-anchor candidate screening
-//      (< 1/M_called share and >= 16 deduplicated/scored fragments), using
-//      equal-anchor-weighted GC-stratified mid-rank Legendre-(P1, P2) scores
-//      (minimum 64 records per GC stratum pool, abstaining outside +/-2 GC bins).
-//   3. Per-anchor centered within-species covariance W, grand-mean centered
-//      between-anchor covariance S_B shrunk in Zellner's affine-invariant W-metric
-//      (B_0 = eta_0 * W, preserving exact Q_hi / Q_lo correlation), and exact
-//      Woodbury marginalization of a shared foreign-library mean shift
-//      psi = theta_F - mu_bar_A ~ N(0, tau_0^2 * W + B / K) vs native N(0, B / K),
-//      requiring leave-one-out marginal log-BF >= ln(10) for every member and
-//      cluster log-BF >= ln(M / alpha_fdr) controlled by CLI --alpha.
+//      capped at TARGET_CAP = 4096 records/species (<= 64 KiB/species).
+//   2. Continuous abundance-information weights w_s = (p_s / (p_s + p_half)) * n_s / (n_s + 256)
+//      across all species with n_s >= 16, driving a weighted GC-stratified
+//      mid-rank Legendre-(P1, P2) transform (requiring >= 64 records within +/-2 GC bins).
+//   3. Weighted within-species covariance W, leave-self-out weighted reference mean
+//      mu_bar_{-s}, Kish effective anchor count K_eff = 1 / sum(omega_a^2),
+//      between-species covariance S_B shrunk in Zellner's W-metric (B_0 = ETA_0 * W,
+//      ETA_0 = 0.03, NU_0 = 4.0), and exact Woodbury marginalization of a shared
+//      foreign-library shift psi ~ N(0, TAU2_0 * W + B / K_eff) (TAU2_0 = 0.35) vs
+//      native N(0, B / K_eff) across minority subsets (read share < 0.5, >= 16 scored
+//      fragments, candidate prefilter lbf1 > 0.5, leave-one-out member log-BF >= ln(10),
+//      and --alpha-monotone cluster bar ln((M_cand / ALPHA_FDR) * max(0.1, alpha_fdr / ALPHA_FDR))
+//      matching 1% FWER ln(100 * M_cand) at default --alpha 0.01 while guaranteeing C(a1) <= C(a2)).
 
 struct LofFragRec {
     uint32_t g = 0;
@@ -3485,8 +3485,8 @@ struct LofFragRec {
 };
 
 struct LofSpeciesAcc {
-    static constexpr size_t TARGET_CAP = 16384U;
-    static constexpr size_t COMPACT_TRIG = 65536U;
+    static constexpr size_t TARGET_CAP = 4096U;
+    static constexpr size_t COMPACT_TRIG = 16384U;
 
     uint32_t stride_mask = 0U;
     std::vector<LofFragRec> recs;
@@ -3523,6 +3523,19 @@ static constexpr int D_LOF = 6;
 using Mat6 = std::array<double, 36>;
 using Vec6 = std::array<double, 6>;
 
+struct WtVal {
+    double v = 0.0;
+    double w = 0.0;
+    double eff = 0.0;
+    bool operator<(const WtVal& o) const noexcept { return v < o.v; }
+};
+
+struct WtCdf {
+    std::vector<double> vals;
+    std::vector<double> cum_w;
+    bool valid = false;
+};
+
 inline Mat6 mat6_eye(double diag = 1.0) noexcept {
     Mat6 m{};
     m.fill(0.0);
@@ -3548,17 +3561,6 @@ inline Mat6 mat6_mul(const Mat6& a, const Mat6& b) noexcept {
     return r;
 }
 
-inline Vec6 mat6_vec(const Mat6& a, const Vec6& x) noexcept {
-    Vec6 y{};
-    for (int i = 0; i < 6; ++i) {
-        double s = 0.0;
-        for (int j = 0; j < 6; ++j) s += a[i * 6 + j] * x[j];
-        y[i] = s;
-    }
-    return y;
-}
-
-// Gauss-Jordan 6x6 solver + log|det(A)| with partial pivoting (works for both SPD and I + V*J).
 inline bool solve_and_logdet6(Mat6 a, Vec6 b, Vec6& x_out, double& logdet_out, Mat6* inv_out = nullptr) noexcept {
     Mat6 inv = mat6_eye(1.0);
     double logdet = 0.0;
@@ -3615,8 +3617,8 @@ inline int gc_stratum(uint8_t gc_half_pct) noexcept {
 
 } // namespace lof_detail
 
-// Returns boolean mask of size `ns` marking `1` ONLY for minority called species
-// whose physical paired-end fragment distribution belongs to a coherent foreign library.
+// Returns boolean mask of size `ns` marking `1` for minority physical-candidate species
+// whose paired-end fragment distribution belongs to a coherent foreign library.
 inline std::vector<uint8_t> compute_coherent_lof_rejections(
     uint32_t ns,
     const std::vector<LofSpeciesAcc>& sp_acc,
@@ -3629,38 +3631,60 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         return rejected;
     }
 
-    uint32_t m_called = 0U;
-    double tot_em_all = 0.0, tot_em_called = 0.0;
+    static constexpr size_t MIN_CAND_FRAGS = 16U;
+    static constexpr size_t MIN_STRATUM_RECS = 64U;
+    static constexpr double N0_INFO = 256.0;
+    static constexpr double MAX_MINORITY_SHARE = 0.50;
+    static constexpr double ETA_0 = 0.03;
+    static constexpr double NU_0 = 4.0;
+    static constexpr double TAU2_0 = 0.35;
+    static constexpr double MIN_CAND_LBF1 = 0.5;
+    static constexpr double LN_10 = 2.302585092994046;
+    static constexpr double ALPHA_LOF = 0.01;
+
+    uint32_t m_cand = 0U;
+    double tot_em_all = 0.0;
     size_t tot_frags = 0U;
     for (uint32_t s = 0; s < ns; ++s) {
-        tot_em_all += sp_em_reads[s];
+        if (sp_em_reads[s] > 0.0) tot_em_all += sp_em_reads[s];
         tot_frags += sp_acc[s].recs.size();
-        if (sp_is_called[s]) {
-            ++m_called;
-            tot_em_called += sp_em_reads[s];
-        }
+        if (sp_is_called[s]) ++m_cand;
     }
-    if (m_called <= 1U || tot_frags < 200U || tot_em_all <= 0.0 || tot_em_called <= 0.0) {
+    if (m_cand <= 1U || tot_frags < 200U || !(tot_em_all > 0.0)) {
         return rejected;
     }
 
-    static constexpr double LOF_ANCHOR_MIN_SHARE = 0.005;
-    static constexpr size_t LOF_ANCHOR_MIN_FRAGS = 256U;
-    static constexpr size_t LOF_STRATUM_MIN_RECS = 64U;
-    static constexpr size_t LOF_CAND_MIN_FRAGS = 16U;
-    static constexpr double LOF_CAND_SHARE_MULT = 1.0;
-    static constexpr double LOF_CAND_PRE_LBF = 0.5;
-    static constexpr double LOF_LOO_MIN_LBF = 2.302585092994046; // ln(10)
-
-    // 1. Native anchors: species with >= 0.5% of total microbial reads and >= 256 deduplicated fragments.
-    std::vector<uint32_t> anchors;
+    // 1. Continuous Shannon-entropy-scaled saturation weights across all species with >= 16 fragments:
+    //    p_ent = exp(sum_s p_s ln p_s) = 1 / N_Shannon sets the sample's dominant abundance scale
+    //    without any fixed 0.5% cutoff, preserving balanced multi-anchor K_eff on 6-decade staggered
+    //    communities while remaining smooth across every read share.
+    double neg_H = 0.0;
     for (uint32_t s = 0; s < ns; ++s) {
-        if (sp_em_reads[s] >= LOF_ANCHOR_MIN_SHARE * tot_em_all && sp_acc[s].recs.size() >= LOF_ANCHOR_MIN_FRAGS) {
-            anchors.push_back(s);
+        if (sp_em_reads[s] > 0.0) {
+            const double p_s = sp_em_reads[s] / tot_em_all;
+            if (p_s > 0.0) neg_H += p_s * std::log(p_s);
         }
     }
-    if (anchors.empty()) return rejected;
-    std::sort(anchors.begin(), anchors.end(), [&](uint32_t a, uint32_t b) {
+    const double p_half = ETA_0 * std::exp(neg_H);
+
+    std::vector<double> w_raw(ns, 0.0);
+    double w_sum = 0.0;
+    std::vector<uint32_t> active_sp;
+    for (uint32_t s = 0; s < ns; ++s) {
+        const size_t n_v = sp_acc[s].recs.size();
+        if (n_v >= MIN_CAND_FRAGS && sp_em_reads[s] > 0.0) {
+            const double p_s = sp_em_reads[s] / tot_em_all;
+            const double w_s = (p_s / (p_s + p_half)) *
+                               (static_cast<double>(n_v) / (static_cast<double>(n_v) + N0_INFO));
+            if (w_s > 0.0) {
+                w_raw[s] = w_s;
+                w_sum += w_s;
+                active_sp.push_back(s);
+            }
+        }
+    }
+    if (active_sp.empty() || !(w_sum > 0.0)) return rejected;
+    std::sort(active_sp.begin(), active_sp.end(), [&](uint32_t a, uint32_t b) {
         if (sp_em_reads[a] != sp_em_reads[b]) return sp_em_reads[a] > sp_em_reads[b];
         const uint64_t ta = (a < sp_taxids.size()) ? sp_taxids[a] : static_cast<uint64_t>(a);
         const uint64_t tb = (b < sp_taxids.size()) ? sp_taxids[b] : static_cast<uint64_t>(b);
@@ -3668,41 +3692,70 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         return a < b;
     });
 
-    // 2. Equal-anchor-weighted GC-stratified empirical CDFs (up to 2048 uniformly strided records per anchor).
-    std::vector<double> raw_strata[3][12];
-    for (uint32_t a : anchors) {
+    std::vector<double> w_tilde(ns, 0.0);
+    for (uint32_t s : active_sp) w_tilde[s] = w_raw[s] / w_sum;
+
+    // 2. Weighted GC-stratified empirical CDFs (species with >= 64 records contribute up to 2048 records weighted by w_tilde[a]/take_a).
+    std::vector<lof_detail::WtVal> raw_strata[3][12];
+    size_t n_cdf_contributors = 0U;
+    for (uint32_t a : active_sp) {
         const auto& v = sp_acc[a].recs;
         const size_t n_v = v.size();
+        if (n_v < MIN_STRATUM_RECS) continue;
+        ++n_cdf_contributors;
         const size_t take = std::min<size_t>(n_v, 2048U);
+        const double rec_w = w_tilde[a] / static_cast<double>(take);
         for (size_t k = 0; k < take; ++k) {
-            const size_t idx_k = (n_v > 2048U)
-                ? static_cast<size_t>(((static_cast<double>(k) + 0.5) * static_cast<double>(n_v)) / 2048.0)
+            const size_t idx_k = (n_v > take)
+                ? static_cast<size_t>(((static_cast<double>(k) + 0.5) * static_cast<double>(n_v)) / static_cast<double>(take))
                 : k;
             const auto& r = v[idx_k];
             const int st = lof_detail::gc_stratum(r.gc);
-            raw_strata[0][st].push_back(static_cast<double>(r.ins));
-            raw_strata[1][st].push_back(static_cast<double>(r.q_hi));
-            raw_strata[2][st].push_back(static_cast<double>(r.q_lo));
+            const double rec_eff = w_raw[a];
+            raw_strata[0][st].push_back({static_cast<double>(r.ins), rec_w, rec_eff});
+            raw_strata[1][st].push_back({static_cast<double>(r.q_hi), rec_w, rec_eff});
+            raw_strata[2][st].push_back({static_cast<double>(r.q_lo), rec_w, rec_eff});
         }
     }
+    if (n_cdf_contributors == 0U) return rejected;
 
-    std::vector<double> ref_cdf[3][12];
-    bool ref_valid[3][12] = {{false}};
+    auto pool_eff_recs = [](const std::vector<lof_detail::WtVal>& pl) noexcept -> double {
+        double s = 0.0;
+        for (const auto& x : pl) s += x.eff;
+        return s;
+    };
+    lof_detail::WtCdf ref_cdf[3][12];
     for (int f = 0; f < 3; ++f) {
         for (int st = 0; st < 12; ++st) {
-            std::vector<double> pool = raw_strata[f][st];
-            if (pool.size() < LOF_STRATUM_MIN_RECS) {
-                for (int w = 1; w <= 2 && pool.size() < LOF_STRATUM_MIN_RECS; ++w) {
+            std::vector<lof_detail::WtVal> pool = raw_strata[f][st];
+            double eff_r = pool_eff_recs(pool);
+            if (eff_r < static_cast<double>(MIN_STRATUM_RECS)) {
+                for (int w = 1; w <= 2 && eff_r < static_cast<double>(MIN_STRATUM_RECS); ++w) {
                     pool.clear();
                     for (int s2 = std::max(0, st - w); s2 <= std::min(11, st + w); ++s2) {
                         pool.insert(pool.end(), raw_strata[f][s2].begin(), raw_strata[f][s2].end());
                     }
+                    eff_r = pool_eff_recs(pool);
                 }
             }
-            if (pool.size() >= LOF_STRATUM_MIN_RECS) {
+            if (eff_r >= static_cast<double>(MIN_STRATUM_RECS)) {
                 std::sort(pool.begin(), pool.end());
-                ref_cdf[f][st] = std::move(pool);
-                ref_valid[f][st] = true;
+                double tot_w = 0.0;
+                for (const auto& x : pool) tot_w += x.w;
+                if (tot_w > 0.0) {
+                    auto& dst = ref_cdf[f][st];
+                    dst.vals.reserve(pool.size());
+                    dst.cum_w.reserve(pool.size() + 1U);
+                    dst.cum_w.push_back(0.0);
+                    double acc = 0.0;
+                    for (const auto& x : pool) {
+                        dst.vals.push_back(x.v);
+                        acc += x.w / tot_w;
+                        dst.cum_w.push_back(std::min(1.0, acc));
+                    }
+                    dst.cum_w.back() = 1.0;
+                    dst.valid = true;
+                }
             }
         }
     }
@@ -3711,19 +3764,20 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
     const double SQ5 = std::sqrt(5.0);
     auto score_rec = [&](const LofFragRec& r, lof_detail::Vec6& p_out) -> bool {
         const int st = lof_detail::gc_stratum(r.gc);
-        if (!ref_valid[0][st] || !ref_valid[1][st] || !ref_valid[2][st]) return false;
+        if (!ref_cdf[0][st].valid || !ref_cdf[1][st].valid || !ref_cdf[2][st].valid) return false;
         const double fv[3] = {
             static_cast<double>(r.ins),
             static_cast<double>(r.q_hi),
             static_cast<double>(r.q_lo),
         };
         for (int f = 0; f < 3; ++f) {
-            const auto& rv = ref_cdf[f][st];
+            const auto& rv = ref_cdf[f][st].vals;
+            const auto& cw = ref_cdf[f][st].cum_w;
             auto it_lo = std::lower_bound(rv.begin(), rv.end(), fv[f]);
             auto it_hi = std::upper_bound(it_lo, rv.end(), fv[f]);
-            const double lo = static_cast<double>(it_lo - rv.begin());
-            const double hi = static_cast<double>(it_hi - rv.begin());
-            const double u = (lo + hi) / (2.0 * static_cast<double>(rv.size()));
+            const size_t i_lo = static_cast<size_t>(it_lo - rv.begin());
+            const size_t i_hi = static_cast<size_t>(it_hi - rv.begin());
+            const double u = 0.5 * (cw[i_lo] + cw[i_hi]);
             const double z = 2.0 * u - 1.0;
             p_out[2 * f] = SQ3 * z;
             p_out[2 * f + 1] = SQ5 * (1.5 * z * z - 0.5);
@@ -3731,16 +3785,22 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         return true;
     };
 
-    // 3. Per-anchor centered within-species covariance W and grand-mean centered S_B.
-    lof_detail::Mat6 w_ss{};
-    w_ss.fill(0.0);
-    size_t n_good_w = 0U;
-    std::vector<uint32_t> valid_anchors;
-    std::vector<lof_detail::Vec6> anc_means;
+    // 3. Continuous-anchor weighted within-species covariance W, reference mean, and S_B.
+    struct SpStats {
+        uint32_t sp = 0;
+        size_t n_scored = 0;
+        double wt = 0.0;
+        lof_detail::Vec6 mu{};
+        lof_detail::Mat6 cov{};
+    };
+    std::vector<SpStats> anc_stats;
+    std::vector<int32_t> sp_to_anc_idx(ns, -1);
     std::vector<lof_detail::Vec6> tmp_p;
+    double sum_anc_wt = 0.0;
 
-    for (uint32_t a : anchors) {
+    for (uint32_t a : active_sp) {
         const auto& v = sp_acc[a].recs;
+        if (v.size() < MIN_STRATUM_RECS) continue;
         tmp_p.clear();
         tmp_p.reserve(v.size());
         lof_detail::Vec6 mu{};
@@ -3752,65 +3812,114 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
                 for (int j = 0; j < 6; ++j) mu[j] += p[j];
             }
         }
-        if (tmp_p.size() >= LOF_STRATUM_MIN_RECS) {
+        if (tmp_p.size() >= MIN_STRATUM_RECS) {
             const double inv_n = 1.0 / static_cast<double>(tmp_p.size());
             for (int j = 0; j < 6; ++j) mu[j] *= inv_n;
+            lof_detail::Mat6 cov{};
+            cov.fill(0.0);
+            const double inv_nm1 = 1.0 / static_cast<double>(tmp_p.size() - 1U);
             for (const auto& p : tmp_p) {
                 for (int r_i = 0; r_i < 6; ++r_i) {
                     const double dr = p[r_i] - mu[r_i];
                     for (int c_i = 0; c_i < 6; ++c_i) {
-                        w_ss[r_i * 6 + c_i] += dr * (p[c_i] - mu[c_i]);
+                        cov[r_i * 6 + c_i] += dr * (p[c_i] - mu[c_i]) * inv_nm1;
                     }
                 }
             }
-            n_good_w += tmp_p.size();
-            valid_anchors.push_back(a);
-            anc_means.push_back(mu);
+            sp_to_anc_idx[a] = static_cast<int32_t>(anc_stats.size());
+            anc_stats.push_back({a, tmp_p.size(), w_tilde[a], mu, cov});
+            sum_anc_wt += w_tilde[a];
         }
     }
-    const size_t k_anc = valid_anchors.size();
-    if (k_anc == 0U || n_good_w <= k_anc + 32U) return rejected;
+    if (anc_stats.empty() || !(sum_anc_wt > 0.0)) return rejected;
 
-    const double dof_w = static_cast<double>(n_good_w - k_anc);
-    lof_detail::Mat6 W = lof_detail::mat6_add(w_ss, lof_detail::mat6_eye(1.0),
-                                              1.0 / (dof_w + 6.0), 6.0 / (dof_w + 6.0));
-
+    double sum_om2 = 0.0;
+    double sum_om2_over_df = 0.0;
+    lof_detail::Mat6 w_emp{};
+    w_emp.fill(0.0);
     lof_detail::Vec6 mu_bar{};
     mu_bar.fill(0.0);
-    for (const auto& m : anc_means) {
-        for (int j = 0; j < 6; ++j) mu_bar[j] += m[j];
+
+    for (auto& st : anc_stats) {
+        st.wt /= sum_anc_wt;
+        sum_om2 += st.wt * st.wt;
+        sum_om2_over_df += (st.wt * st.wt) / static_cast<double>(st.n_scored - 1U);
+        for (int j = 0; j < 6; ++j) mu_bar[j] += st.wt * st.mu[j];
+        for (int i = 0; i < 36; ++i) w_emp[i] += st.wt * st.cov[i];
     }
-    for (int j = 0; j < 6; ++j) mu_bar[j] /= static_cast<double>(k_anc);
+    const double dof_w = (sum_om2_over_df > 1e-12) ? (1.0 / sum_om2_over_df) : 64.0;
+    if (dof_w <= 32.0) return rejected;
 
-    static constexpr double ETA_0 = 0.03;
-    static constexpr double NU_0 = 4.0;
-    static constexpr double TAU2_0 = 0.35;
+    lof_detail::Mat6 W = lof_detail::mat6_add(w_emp, lof_detail::mat6_eye(1.0),
+                                              dof_w / (dof_w + 6.0), 6.0 / (dof_w + 6.0));
 
-    lof_detail::Mat6 B{};
-    if (k_anc >= 2U) {
-        lof_detail::Mat6 sb{};
-        sb.fill(0.0);
-        for (const auto& m : anc_means) {
-            for (int r_i = 0; r_i < 6; ++r_i) {
-                const double dr = m[r_i] - mu_bar[r_i];
-                for (int c_i = 0; c_i < 6; ++c_i) {
-                    sb[r_i * 6 + c_i] += dr * (m[c_i] - mu_bar[c_i]);
+    // Smooth 1-step Cauchy M-estimator reweighting in W-metric so minority foreign contaminants
+    // with large mean shifts cannot pull mu_bar or inflate between-species covariance S_B.
+    {
+        lof_detail::Vec6 z0{}, dx0{};
+        z0.fill(0.0);
+        double ld_w = 0.0;
+        lof_detail::Mat6 W_inv{};
+        if (lof_detail::solve_and_logdet6(W, z0, dx0, ld_w, &W_inv)) {
+            double rob_sum = 0.0;
+            std::vector<double> rob_wt(anc_stats.size(), 0.0);
+            for (size_t a_i = 0; a_i < anc_stats.size(); ++a_i) {
+                double d2 = 0.0;
+                for (int r_i = 0; r_i < 6; ++r_i) {
+                    const double dr = anc_stats[a_i].mu[r_i] - mu_bar[r_i];
+                    for (int c_i = 0; c_i < 6; ++c_i) {
+                        d2 += dr * W_inv[r_i * 6 + c_i] * (anc_stats[a_i].mu[c_i] - mu_bar[c_i]);
+                    }
+                }
+                const double d2_ex = std::max(0.0, d2 - 18.0 * ETA_0);
+                const double denom = 1.0 + d2_ex / (6.0 * TAU2_0);
+                rob_wt[a_i] = anc_stats[a_i].wt / (denom * denom);
+                rob_sum += rob_wt[a_i];
+            }
+            if (rob_sum > 1e-12) {
+                sum_om2 = 0.0;
+                mu_bar.fill(0.0);
+                for (size_t a_i = 0; a_i < anc_stats.size(); ++a_i) {
+                    anc_stats[a_i].wt = rob_wt[a_i] / rob_sum;
+                    sum_om2 += anc_stats[a_i].wt * anc_stats[a_i].wt;
+                    for (int j = 0; j < 6; ++j) mu_bar[j] += anc_stats[a_i].wt * anc_stats[a_i].mu[j];
                 }
             }
         }
-        const double km1 = static_cast<double>(k_anc - 1U);
-        for (int i = 0; i < 36; ++i) {
-            B[i] = (sb[i] + NU_0 * (ETA_0 * W[i])) / (km1 + NU_0);
-        }
-    } else {
-        for (int i = 0; i < 36; ++i) B[i] = ETA_0 * W[i];
     }
 
-    const double inv_k = 1.0 / static_cast<double>(k_anc);
+    const double k_eff = (sum_om2 > 1e-12) ? std::max(1.0, 1.0 / sum_om2) : 1.0;
+    const double d_b = std::max(0.0, k_eff - 1.0);
+    lof_detail::Mat6 sb{};
+    sb.fill(0.0);
+    if (d_b > 1e-9 && (1.0 - sum_om2) > 1e-9) {
+        const double scale_sb = d_b / (1.0 - sum_om2);
+        for (const auto& st : anc_stats) {
+            for (int r_i = 0; r_i < 6; ++r_i) {
+                const double dr = st.mu[r_i] - mu_bar[r_i];
+                for (int c_i = 0; c_i < 6; ++c_i) {
+                    sb[r_i * 6 + c_i] += scale_sb * st.wt * dr * (st.mu[c_i] - mu_bar[c_i]);
+                }
+            }
+        }
+    }
+    lof_detail::Mat6 B{};
+    for (int i = 0; i < 36; ++i) {
+        B[i] = (sb[i] + NU_0 * (ETA_0 * W[i])) / (d_b + NU_0);
+    }
+
+    const double inv_keff = 1.0 / k_eff;
     lof_detail::Mat6 V1{}, V0{};
     for (int i = 0; i < 36; ++i) {
-        V1[i] = inv_k * B[i];
+        V1[i] = inv_keff * B[i];
         V0[i] = TAU2_0 * W[i] + V1[i];
+    }
+    // Marginalize zero-variance constant coordinates (e.g. SRA-lite constant-Phred Q=30 reads)
+    // so degenerate quality dimensions contribute zero phantom Occam penalty to insert-size LBF.
+    for (int d_i = 0; d_i < 6; ++d_i) {
+        if (w_emp[d_i * 6 + d_i] + sb[d_i * 6 + d_i] <= 1e-6) {
+            V0[d_i * 6 + d_i] = V1[d_i * 6 + d_i];
+        }
     }
     lof_detail::Vec6 dummy_x{}, zero_b{};
     zero_b.fill(0.0);
@@ -3838,45 +3947,59 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         return std::isfinite(out_lbf);
     };
 
-    // 4. Score minority non-anchor called species (`em_reads / tot_em_called < 1 / M_called`).
+    // 4. Score minority physical-candidate species (share < 0.50) against leave-self-out reference mean.
     struct CandItem {
         uint32_t sp = 0;
         uint64_t taxid = 0;
+        double share = 0.0;
         double lbf1 = 0.0;
         lof_detail::Mat6 sig_inv{};
         lof_detail::Vec6 h{};
     };
     std::vector<CandItem> items;
-    const double unif_share = LOF_CAND_SHARE_MULT / static_cast<double>(m_called);
 
     for (uint32_t s = 0; s < ns; ++s) {
         if (!sp_is_called[s]) continue;
-        if ((sp_em_reads[s] / tot_em_called) >= unif_share) continue;
-        bool is_anc = false;
-        for (uint32_t a : valid_anchors) {
-            if (a == s) { is_anc = true; break; }
-        }
-        if (is_anc) continue;
+        const double share_s = sp_em_reads[s] / tot_em_all;
+        if (!(share_s < MAX_MINORITY_SHARE)) continue;
+        const int32_t ai = sp_to_anc_idx[s];
+        const double om_s = (ai >= 0) ? anc_stats[static_cast<size_t>(ai)].wt : 0.0;
+        if (!(om_s < MAX_MINORITY_SHARE)) continue;
 
         const auto& v = sp_acc[s].recs;
-        if (v.size() < LOF_CAND_MIN_FRAGS) continue;
+        if (v.size() < MIN_CAND_FRAGS) continue;
+
         lof_detail::Vec6 mu_s{};
-        mu_s.fill(0.0);
         size_t n_scored = 0U;
-        for (const auto& r : v) {
-            lof_detail::Vec6 p;
-            if (score_rec(r, p)) {
-                for (int j = 0; j < 6; ++j) mu_s[j] += p[j];
-                ++n_scored;
+        if (ai >= 0) {
+            mu_s = anc_stats[static_cast<size_t>(ai)].mu;
+            n_scored = anc_stats[static_cast<size_t>(ai)].n_scored;
+        } else {
+            mu_s.fill(0.0);
+            for (const auto& r : v) {
+                lof_detail::Vec6 p;
+                if (score_rec(r, p)) {
+                    for (int j = 0; j < 6; ++j) mu_s[j] += p[j];
+                    ++n_scored;
+                }
+            }
+            if (n_scored > 0U) {
+                const double inv_ns = 1.0 / static_cast<double>(n_scored);
+                for (int j = 0; j < 6; ++j) mu_s[j] *= inv_ns;
             }
         }
-        // Abstain if < LOF_CAND_MIN_FRAGS fragments or > 50% fall outside native anchor GC support (+/-2 bins).
-        if (n_scored < LOF_CAND_MIN_FRAGS || n_scored * 2U < v.size()) continue;
+        // Abstain if < 16 fragments or > 50% fall outside reference GC support (+/-2 bins).
+        if (n_scored < MIN_CAND_FRAGS || n_scored * 2U < v.size()) continue;
+
+        // Exact leave-self-out reference mean mu_bar_{-s} = (mu_bar - om_s * mu_s) / (1 - om_s).
+        const double inv_1m_om = 1.0 / std::max(0.5, 1.0 - om_s);
+        lof_detail::Vec6 delta{};
+        for (int j = 0; j < 6; ++j) {
+            const double mu_ref_loo = (mu_bar[j] - om_s * mu_s[j]) * inv_1m_om;
+            delta[j] = mu_s[j] - mu_ref_loo;
+        }
 
         const double inv_ns = 1.0 / static_cast<double>(n_scored);
-        lof_detail::Vec6 delta{};
-        for (int j = 0; j < 6; ++j) delta[j] = mu_s[j] * inv_ns - mu_bar[j];
-
         const lof_detail::Mat6 sig = lof_detail::mat6_add(W, B, inv_ns, 1.0);
         lof_detail::Mat6 sig_inv{};
         lof_detail::Vec6 h_s{};
@@ -3886,7 +4009,7 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         double lbf1 = 0.0;
         if (!subset_ln_bf(sig_inv, h_s, lbf1)) continue;
         const uint64_t tid = (s < sp_taxids.size()) ? sp_taxids[s] : static_cast<uint64_t>(s);
-        items.push_back({s, tid, lbf1, sig_inv, h_s});
+        items.push_back({s, tid, share_s, lbf1, sig_inv, h_s});
     }
     if (items.empty()) return rejected;
 
@@ -3896,26 +4019,29 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         return a.sp < b.sp;
     });
 
-    // 5. Coherent forward + backward leave-one-out subset selection.
+    // 5. Coherent forward + backward leave-one-out subset selection (maintaining cluster share < 0.50).
     std::vector<size_t> s0_idx;
     lof_detail::Mat6 J_cur{};
     J_cur.fill(0.0);
     lof_detail::Vec6 h_cur{};
     h_cur.fill(0.0);
     double cur_lbf = 0.0;
+    double cur_share = 0.0;
 
     for (size_t i = 0; i < items.size(); ++i) {
-        if (items[i].lbf1 <= LOF_CAND_PRE_LBF) continue;
+        if (items[i].lbf1 <= MIN_CAND_LBF1) continue;
+        if (!(cur_share + items[i].share < MAX_MINORITY_SHARE)) continue;
         const lof_detail::Mat6 J_try = lof_detail::mat6_add(J_cur, items[i].sig_inv);
         lof_detail::Vec6 h_try{};
         for (int j = 0; j < 6; ++j) h_try[j] = h_cur[j] + items[i].h[j];
         double try_lbf = 0.0;
         if (!subset_ln_bf(J_try, h_try, try_lbf)) continue;
-        if ((s0_idx.empty() && try_lbf >= LOF_LOO_MIN_LBF) || (!s0_idx.empty() && (try_lbf - cur_lbf) >= LOF_LOO_MIN_LBF)) {
+        if ((s0_idx.empty() && try_lbf >= LN_10) || (!s0_idx.empty() && (try_lbf - cur_lbf) >= LN_10)) {
             s0_idx.push_back(i);
             J_cur = J_try;
             h_cur = h_try;
             cur_lbf = try_lbf;
+            cur_share += items[i].share;
         }
     }
 
@@ -3936,7 +4062,8 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
                 h_rem.fill(0.0);
                 without_lbf = 0.0;
             }
-            if ((cur_lbf - without_lbf) < LOF_LOO_MIN_LBF) {
+            if ((cur_lbf - without_lbf) < LN_10) {
+                cur_share = std::max(0.0, cur_share - items[i].share);
                 s0_idx.erase(s0_idx.begin() + static_cast<std::ptrdiff_t>(p));
                 J_cur = J_rem;
                 h_cur = h_rem;
@@ -3947,7 +4074,9 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
         }
     }
 
-    const double min_cluster_lbf = std::log(static_cast<double>(m_called) / std::max(1e-12, alpha_fdr));
+    const double eff_alpha = std::clamp(alpha_fdr, 1e-12, 0.5);
+    const double alpha_scale = std::max(0.1, eff_alpha / ALPHA_LOF);
+    const double min_cluster_lbf = std::log((static_cast<double>(m_cand) / ALPHA_LOF) * alpha_scale);
     if (s0_idx.empty() || cur_lbf < min_cluster_lbf) return rejected;
 
     for (size_t i : s0_idx) rejected[items[i].sp] = 1U;
@@ -3955,4 +4084,3 @@ inline std::vector<uint8_t> compute_coherent_lof_rejections(
 }
 
 } // namespace litd
-

@@ -4,6 +4,33 @@
 
 LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads in one unified C++20/Python core. It pairs canonical open-syncmer indexing and built-in human host depletion with collinear chaining, certified active-set/matrix-free EM, 1:1 decoy FDR, and dual ANI estimation.
 
+## What's new in 0.11.0 (vs. 0.10.0)
+
+- **Microbial cross-talk null with global 16 KB HyperLogLog (`5e-6 * N_mol`):** Models index-hopping from distinct coarse-binned microbial signatures (excluding host reads; duplicate-invariant `N_mol` count) with separate sibling-bleed and cross-talk nulls, lifting 9-mock F1 0.8562 to 0.8939 (+4.11 pp vs. Sylph; 4W/4T/2L across 10 mocks).
+- **Lander-Waterman locus-bleed ceiling, shared-bin attribution, & cross-talk null:** Combined, these lift Open-2500 F1 0.6062 to 0.6180 (+2.23 pp vs. Sylph; L1 0.7346 to 0.7336), lift Open-8500 F1 0.7591 to 0.7659 (+6.29 pp vs. Sylph; `cami2_strain_sr_s0` 0.5714 to 0.6286), and cut Open-LSO calls 11 to 9.
+- **Chromosomal-calibrated PE AMR bridging & SRA-lite Q=30 outlier filter:** Adds fixed O(na) mean-SE PE AMR bridging (holding Open-AMR 0.8576/0.8936 while lifting short-read/diverged recall), retires the 0.5%/256-fragment anchor step with outlier-filter `--alpha` monotonicity on (0, 0.5), logs `lof_filtered_taxids`, lowers peak RSS (-10.8 to -14.2 MB), and runs at 1.02x–1.03x wall time.
+- **Honest tradeoffs:** Coarse signature binning levels off per genome (~8 pairs at 200k, ~14 at 1M, ~20 at 4M, ~25 at 10M single-species PE; 3 reads at N_mol = 40 clinical spikes); PE AMR bridging raises short-gene (<= 650 bp) internal-deletion calls and minority outlier caveats remain (`CHANGELOG.md`, `METHOD.md`).
+
+### Summary of 0.11.0 vs. 0.10.0 improvements
+
+| Benchmark suite | 0.10.0 | 0.11.0 | Delta |
+|---|---:|---:|---:|
+| Real vetted Zymo/D6331 mocks (n = 9, mean F1) | 0.8562 | 0.8939 | +3.77 pp (+4.11 pp vs. Sylph) |
+| Open-2500 community benchmark (n = 16, mean F1) | 0.6062 | 0.6180 | +1.18 pp (+2.23 pp vs. Sylph) |
+| Open-8500 community benchmark (n = 12, mean F1) | 0.7591 | 0.7659 | +0.68 pp (+6.29 pp vs. Sylph) |
+| Open-2500 abundance error (n = 16, mean L1, lower better) | 0.7346 | 0.7336 | -0.0010 |
+| Open-8500 abundance error (n = 12, mean L1, lower better) | 0.6682 | 0.6683 | +0.0002 |
+| Open-AMR CDC/FDA isolates (n = 4, exact F1) | 0.8576 | 0.8576 | 0.00 pp (within 0.38 pp of KMA) |
+| Open-AMR CDC/FDA isolates (n = 4, family F1) | 0.8936 | 0.8936 | 0.00 pp (within 0.52 pp of KMA) |
+| Open-LSO sister false positives (total calls) | 2/8 (11) | 2/8 (9) | -2 total calls |
+| Clinical pathogen spike-ins (1M & 10M host, 10 & 25 pairs) | 16/16 | 16/16 | 0 non-background FPs |
+| Low-abundance co-infection & extreme-GC controls (down to 5e-5) | 20/20 | 20/20 | 0 false rejections |
+
+All 63 benchmark tasks pass with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls. All 5 null classes pass with 0 algorithmic false calls and byte-identical shuffle, mate-swap, ONT RC, and thread invariance (178/178 pytest).
+
+<details>
+<summary>Earlier release notes (0.10.0 vs. 0.9.0)</summary>
+
 ## What's new in 0.10.0 (vs. 0.9.0)
 
 - **Seed-free coherent paired-end outlier rejection:** Filters cross-library index-hopping via a hierarchical Student-t Bayes factor on insert-size and base-quality profiles, lifting 9-mock mean F1 from 0.8222 to 0.8562 (+3.39 pp vs. 0.9.0, +0.34 pp vs. Sylph; 3 mocks up, 6 unchanged) with 20/20 co-infection controls intact.
@@ -26,6 +53,9 @@ LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads
 | Low-abundance co-infection & extreme-GC controls (down to 5e-5) | 20/20 | 20/20 | 0 false rejections |
 
 All 63 benchmark tasks pass with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls. All 5 null classes pass with 0 algorithmic false calls and byte-identical shuffle, mate-swap, ONT RC, and thread invariance.
+
+
+</details>
 
 <details>
 <summary>Earlier release notes (0.9.0 vs. 0.8.0)</summary>
@@ -116,7 +146,7 @@ print(summary["n_called_species"], summary["estimated_error_rate"], summary["err
 4. **Unified quality-free error rate:** Fast-path host OOA survival (`O(1/N)` sandwich variance) and microbial containment-vs-OOA gaps combine in log-survival space (Bonferroni `inv_norm_sf` host-vs-`theta_ub`, Cochran–Birge SE). Jensen-corrected Phred survival runs only when neither is identifiable (`quality_unverified`).
 5. **Dual ANI and supported-rank calling:** Combines exact 50/50 Strong–Markov OOA survival (projected onto `[ani_jack_lo, ani_jack_hi]` when jackknife disagrees) with fixed 4,096-hash 16-block DTP jackknife containment. A rank (0.95 species, 0.86 genus, 0.78 family) is called only when lower bound, point estimate, and upper bound all clear its cutoff, plus the DTP occupancy GLRT at species rank.
 
-See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 73-constant C3 perturbation audit and 0.5x/2x sweep.
+See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 82-constant C3 perturbation audit and 0.5x/2x sweep.
 
 ## Benchmarks
 
@@ -290,9 +320,9 @@ Interleaved 3-repeat paired warm-cache builds on 16-core, 64 GiB RAM Linux conta
 
 ## Limitations
 
-- **Zero dataset-specific tuning, not zero constants:** 26 open sensitivity targets remain across 73 audited constants (20 species/AMR-call + 1 host-linkage `e_max_host` + 4 coherent-PE outlier priors/floors + 1 AMR mate-projection clamp width, plus 42 flat, 2 CLI levels, 3 rank cutoffs; full census in `C3_CONSTANT_AUDIT.md`). `--alpha` (0.01), `--alpha-rank` (0.05), and opt-in `--min-raw-uniformity` (0.0) are declared CLI levels.
-- **Shallow-library short-fragment filtering:** Anchor protection needs >= 0.5% of reads assigned to any species and >= 256 distinct species-unique PE fragments; species below 256 stay eligible below 1 / M share (M = called species). In shallow simulated runs (60–240 fragments; analogous to degraded or host-rich libraries), 20%–30% shorter species dropped in 51/66 and 66/66 runs.
-- **`--alpha` direction in outlier filtering:** Because the paired-end outlier gate rejects clusters above ln(M / alpha) (M = called species), lowering `--alpha` makes contaminant rejection more conservative and keeps more borderline species, opposite to the primary presence gate.
+- **Zero dataset-specific tuning, not zero constants:** 28 open sensitivity targets remain across 82 audited constants (20 species/AMR-call, 1 host-linkage, 5 continuous outlier incl. `TARGET_CAP = 4096`, 1 AMR clamp, 1 cross-talk rate 5e-6; 49 flat, 2 CLI, 3 rank; full census in `C3_CONSTANT_AUDIT.md`). `--alpha` is validated on (0, 0.5).
+- **Minority short-fragment outlier filtering:** Continuous anchor weighting evaluates all minority species (< 50% assigned reads and < 50% anchor weight) smoothly. Genuine minority species with 20%–30% shorter fragments than dominant anchors (e.g. degraded DNA or cell-free plasma) can be filtered and are always logged in `summary.json` (`lof_filtered_taxids`).
+- **Microbial cross-talk floor (5e-6 * N_mol):** Counts distinct coarse-binned (species, 8 bp start, 16 bp span) signatures, so single-species floors level off (~8 pairs at 200k, ~14 at 1M, ~20 at 4M, ~25 at 10M PE; 50 foreign pairs in 10M still called; 3 reads at N_mol = 40 clinical spikes).
 - **Format v3 & per-genome build RAM:** `FORMAT_VERSION = 3` uses a 64-bit adaptive prefix directory (up to 16.78M genomes, 47-bit overflow, 32-bit read `pos`; v2 indexes remain readable). `build` holds one genome's contigs in RAM at a time to canonicalize and sort (18.9 Mb genome: 122.4 to 125.2 MB).
 - **Mosaic / conserved-block relatives:** A genome sharing 31% of bins at 0.95 local identity (true containment ~0.903) can pass independent breadth and local identity gates at low-to-moderate depth because expected breadth scales by 0.95^23 = 0.307, until depth enables `ani_jack` rejection.
 - **Unverified quality at low depth:** Without host reads or sufficient depth (`>= 1` jackknife genome), error rate falls back to `quality_unverified` and widens the lower bound back to zero error (limiting low-depth ONT sensitivity; see reads-needed table above).

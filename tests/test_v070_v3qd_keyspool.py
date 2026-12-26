@@ -100,9 +100,9 @@ def _build_v3qd_fixture(tmp_path: Path):
     # Include half-low-complexity PE reads (R1 homopolymer, R2 real microbial) + random unclassified reads
     r1.extend([(f"@lc_{i}", "A" * 150, "I" * 150) for i in range(100)])
     r2.extend(sample_reads(g1, 100, 150, seed=99))
-    uncls = make_random_genome(100_000, seed=7199)
-    r1.extend(sample_reads(uncls, 400, 150, seed=55))
-    r2.extend(sample_reads(uncls, 400, 150, seed=1055))
+    uncls = make_random_genome(2_500_000, seed=7199)
+    r1.extend(sample_reads(uncls, 22000, 150, seed=55))
+    r2.extend(sample_reads(uncls, 22000, 150, seed=1055))
     fq1, fq2 = tmp_path / "r1.fq.gz", tmp_path / "r2.fq.gz"
     write_fq_gz(fq1, r1)
     write_fq_gz(fq2, r2)

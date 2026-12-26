@@ -84,9 +84,9 @@ def _build_mini_index_and_reads(tmp_path: Path):
     for seq, n_pairs, s0 in [(g1, 3500, 111), (g2, 2000, 222), (host, 1500, 333), (amr, 300, 444)]:
         r1.extend(sample_reads(seq, n_pairs, 150, seed=s0))
         r2.extend(sample_reads(seq, n_pairs, 150, seed=s0 + 1000))
-    uncls = make_random_genome(100_000, seed=9991)
-    r1.extend(sample_reads(uncls, 500, 150, seed=555))
-    r2.extend(sample_reads(uncls, 500, 150, seed=1555))
+    uncls = make_random_genome(2_500_000, seed=9991)
+    r1.extend(sample_reads(uncls, 22000, 150, seed=555))
+    r2.extend(sample_reads(uncls, 22000, 150, seed=1555))
     fq1, fq2 = tmp_path / "r1.fq.gz", tmp_path / "r2.fq.gz"
     write_fq_gz(fq1, r1)
     write_fq_gz(fq2, r2)

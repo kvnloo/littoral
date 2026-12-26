@@ -381,6 +381,8 @@ inline void chain_read_anchors_span(ChainScratch& sc,
         size_t best_idx = 0;
         int32_t best_score = -1;
         const int32_t base_indel_tol = std::max(CHAIN_BASE_INDEL, quant_tol);
+        constexpr uint32_t max_chain_gap = CHAIN_MAX_GAP;
+        constexpr double MAX_DIV_SLOPE = 1.0 - FAMILY_ANI_CUTOFF;
         for (size_t u = 0; u < m; ++u) {
             const Anchor& au = anc_data[i + u];
             const uint64_t au_rpos = (extra_shift == 0U) ? static_cast<uint64_t>(au.ref_pos) : (static_cast<uint64_t>(au.ref_pos) << extra_shift);
@@ -398,15 +400,15 @@ inline void chain_read_anchors_span(ChainScratch& sc,
                 for (size_t v = u; v-- > look_lo;) {
                     const Anchor& av = anc_data[i + v];
                     const uint32_t dr = au_r32 - av.ref_pos;
-                    if (dr > static_cast<uint32_t>(CHAIN_MAX_GAP)) break;
+                    if (dr > max_chain_gap) break;
                     if (au_q <= av.dir_q) continue;
                     const uint32_t dq = au_q - av.dir_q;
-                    if (dq > static_cast<uint32_t>(CHAIN_MAX_GAP)) continue;
+                    if (dq > max_chain_gap) continue;
 
                     const int32_t diff = static_cast<int32_t>(dr) - static_cast<int32_t>(dq);
                     const int32_t adiff = (diff < 0) ? -diff : diff;
                     const int32_t max_d = static_cast<int32_t>(dr > dq ? dr : dq);
-                    const int32_t max_indel = std::max(base_indel_tol, (max_d * 3) / 20);
+                    const int32_t max_indel = std::max(base_indel_tol, static_cast<int32_t>(static_cast<double>(max_d) * MAX_DIV_SLOPE));
                     if (adiff > max_indel) continue;
 
                     const int32_t gain = (static_cast<int32_t>(dq) < K_MER) ? static_cast<int32_t>(dq) : K_MER;
@@ -432,16 +434,16 @@ inline void chain_read_anchors_span(ChainScratch& sc,
                     const Anchor& av = anc_data[i + v];
                     const uint64_t av_rpos = static_cast<uint64_t>(av.ref_pos) << extra_shift;
                     const uint64_t dr64 = au_rpos - av_rpos;
-                    if (dr64 > static_cast<uint64_t>(CHAIN_MAX_GAP)) break;
+                    if (dr64 > static_cast<uint64_t>(max_chain_gap)) break;
                     const uint32_t dr = static_cast<uint32_t>(dr64);
                     if (au.dir_q <= av.dir_q) continue;
                     const uint32_t dq = au.dir_q - av.dir_q;
-                    if (dq > static_cast<uint32_t>(CHAIN_MAX_GAP)) continue;
+                    if (dq > max_chain_gap) continue;
 
                     const int32_t diff = static_cast<int32_t>(dr) - static_cast<int32_t>(dq);
                     const int32_t adiff = (diff < 0) ? -diff : diff;
                     const int32_t max_d = static_cast<int32_t>(std::max(dr, dq));
-                    const int32_t max_indel = std::max(base_indel_tol, (max_d * 3) / 20);
+                    const int32_t max_indel = std::max(base_indel_tol, static_cast<int32_t>(static_cast<double>(max_d) * MAX_DIV_SLOPE));
                     if (adiff > max_indel) continue;
 
                     const int32_t gain = std::min<int32_t>(static_cast<int32_t>(dq), K_MER);
@@ -1117,11 +1119,6 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             if (a.q_dll != b.q_dll) return a.q_dll < b.q_dll;
             return a.entity_id < b.entity_id;
         });
-        if (hits.size() > MAX_FRAG_CANDS) {
-            size_t keep = MAX_FRAG_CANDS;
-            while (keep < hits.size() && hits[keep].q_dll <= 4) ++keep;
-            hits.resize(keep);
-        }
     };
 
     score_and_prune(out_targets);

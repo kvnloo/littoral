@@ -1894,10 +1894,25 @@ struct ThreadScratch {
     // Disjoint-slice bitset logs partitioned by entity % nworkers (drained every batch).
     std::vector<std::vector<GBitOp>> g_bits;
     std::vector<std::vector<SBitOp>> s_bits;
+    struct AmrGapEv {
+        uint32_t a = 0;
+        uint16_t b_lo = 0;
+        uint16_t b_hi = 0;
+        uint16_t i_ext = 0;
+        uint16_t d_ov = 0;
+        uint16_t gap_bp = 0;
+    };
     // Per-batch AMR pending ops (rare, drained on main thread).
     std::vector<AmrTOp> amr_t_ops;
     std::vector<FragHit> amr_t_hits, amr_d_hits;
+    std::vector<AmrGapEv> amr_gap_evs;
     std::vector<uint32_t> amr_key_tmp;
+    // Global microbial distinct-signature HyperLogLog (p=14, 16,384 registers = 16 KB,
+    // Flajolet 2007) keyed on (species, 8 bp-binned start, 16 bp-binned span): exact 1x==Nx
+    // PCR-duplicate invariance for the count itself; levels off per genome as coarse bins fill.
+    static constexpr uint32_t MIC_HLL_P = 14U;
+    static constexpr uint32_t MIC_HLL_M = 1U << MIC_HLL_P;
+    std::array<uint8_t, MIC_HLL_M> mic_hll{};
     // Per-tile / per-batch AMR-host flanking linkage scratch & pending ops.
     std::vector<uint32_t> tile_amr_alleles;
     std::vector<std::pair<uint32_t, AmrFragLink>> p1_amr_links;
@@ -1971,6 +1986,7 @@ struct ThreadScratch {
         std::vector<AmrTOp>().swap(amr_t_ops);
         std::vector<FragHit>().swap(amr_t_hits);
         std::vector<FragHit>().swap(amr_d_hits);
+        std::vector<AmrGapEv>().swap(amr_gap_evs);
         std::vector<uint32_t>().swap(tile_amr_alleles);
         std::vector<std::pair<uint32_t, AmrFragLink>>().swap(p1_amr_links);
         std::vector<uint32_t>().swap(p1_amr_alleles);
@@ -1980,6 +1996,13 @@ struct ThreadScratch {
         std::vector<FlankGenomeCand>().swap(tmp_flank_g);
         std::vector<std::pair<uint32_t, uint8_t>>().swap(tmp_flank_sp);
     }
+};
+
+struct AmrBridgeBin {
+    uint32_t n_span = 0U;
+    uint64_t sum_i_ext = 0ULL;
+    uint64_t sum_d_ov = 0ULL;
+    uint64_t sum_bin_bp = 0ULL;
 };
 
 inline uint64_t* ensure_words(std::unique_ptr<uint64_t[]>& p, size_t n_words) {
@@ -2251,6 +2274,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
     std::vector<uint64_t> a_raw_best(na, 0);
     std::vector<uint64_t> a_bins(static_cast<size_t>(na) * 4, 0ULL); // 256 bits/gene
     std::vector<uint64_t> a_cov_bases(na, 0);
+    std::vector<std::unique_ptr<pdetail::AmrBridgeBin[]>> a_bridge(na);
+    std::array<uint64_t, static_cast<size_t>(PE_MAX_INSERT) + 1U> chrom_ins_hist{};
+    uint64_t n_chrom_ins = 0ULL;
+    std::array<uint8_t, pdetail::ThreadScratch::MIC_HLL_M> tot_mic_hll{};
     std::vector<uint64_t> a_sum_n(na, 0), a_sum_e(na, 0), a_n_chains(na, 0);
     std::vector<uint64_t> a_decoy_hits(na, 0);
     std::vector<std::array<uint64_t, 4>> a_decoy_bins(na);
@@ -3381,8 +3408,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     ts.tmp_sp_set.erase(std::unique(ts.tmp_sp_set.begin(), ts.tmp_sp_set.end()), ts.tmp_sp_set.end());
                     uint64_t gh = pdetail::hash_u32_slice(ts.tmp_sp_set.data(), static_cast<uint32_t>(ts.tmp_sp_set.size()));
                     cur_grp_id = ts.sh_grps.intern(ts.tmp_sp_set.data(), static_cast<uint32_t>(ts.tmp_sp_set.size()), gh);
-                    // Record each tied genome's mid_bin symmetrically with g_bins_sp_uniq (zero arbitrary span cap)
-                    // so post-EM we know which bins received shared reads won by an outranking species.
+                    // Record each EC member genome's mid_bin (q_dll <= 4) symmetrically with g_bins_sp_uniq
+                    // so post-EM we know which bins received shared reads won by a strictly outranking species.
                     for (const auto& h : tgts) {
                         if (h.q_dll > 4) break;
                         const uint32_t gu = h.entity_id;
@@ -3419,6 +3446,19 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     }
                 }
 
+                if (nt > 0 && tgts[0].q_dll <= 2) {
+                    const auto& h0 = tgts[0];
+                    uint64_t hk = (static_cast<uint64_t>(idx.genomes[h0.entity_id].species_idx) << 32)
+                                ^ pdetail::sig_hash(h0.ref_start_q, h0.ref_span_q);
+                    hk ^= hk >> 30; hk *= 0xbf58476d1ce4e5b9ULL;
+                    hk ^= hk >> 27; hk *= 0x94d049bb133111ebULL;
+                    hk ^= hk >> 31;
+                    const uint32_t h_idx = static_cast<uint32_t>(hk >> (64U - pdetail::ThreadScratch::MIC_HLL_P));
+                    const uint64_t h_rem = (hk << pdetail::ThreadScratch::MIC_HLL_P)
+                                         | (1ULL << (pdetail::ThreadScratch::MIC_HLL_P - 1U));
+                    const uint8_t h_rho = static_cast<uint8_t>(std::countl_zero(h_rem) + 1);
+                    if (h_rho > ts.mic_hll[h_idx]) ts.mic_hll[h_idx] = h_rho;
+                }
                 ts.sp_best_list.clear();
                 for (size_t u = 0; u < nt; ++u) {
                     const auto& h = tgts[u];
@@ -3429,15 +3469,28 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     uint16_t dslot = static_cast<uint16_t>(fsig64 & DEDUP_MASK);
                     uint16_t mb = static_cast<uint16_t>(std::min<uint32_t>(h.mid_bin, idx.genomes[g].n_bins_total - 1));
                     uint8_t is_irep = 0U;
+                    uint32_t sk_bp = fb;
+                    auto ext_bp = [](const ReadChain& c) noexcept -> uint32_t {
+                        return (c.ext_end > c.ext_start)
+                            ? static_cast<uint32_t>(std::min<uint64_t>(UINT32_MAX, c.ext_end - c.ext_start))
+                            : c.q_span;
+                    };
                     if (h.concordant) {
-                        const uint8_t r1_rep = compute_chain_intra_repeat(a1_ptr, a1_len, s1v.size(), ts.cs1.chains[h.c1_idx], ts.cs1);
+                        const auto& c1_ref = ts.cs1.chains[h.c1_idx];
+                        const auto& c2_ref = ts.cs2.chains[h.c2_idx];
+                        sk_bp = std::min<uint32_t>(fb, ext_bp(c1_ref) + ext_bp(c2_ref));
+                        const uint8_t r1_rep = compute_chain_intra_repeat(a1_ptr, a1_len, s1v.size(), c1_ref, ts.cs1);
                         if (r1_rep) {
-                            is_irep = compute_chain_intra_repeat(a2_ptr, a2_len, s2v.size(), ts.cs2.chains[h.c2_idx], ts.cs2);
+                            is_irep = compute_chain_intra_repeat(a2_ptr, a2_len, s2v.size(), c2_ref, ts.cs2);
                         }
                     } else if (h.pick_is_r1) {
-                        is_irep = compute_chain_intra_repeat(a1_ptr, a1_len, s1v.size(), ts.cs1.chains[h.c1_idx], ts.cs1);
+                        const auto& c1_ref = ts.cs1.chains[h.c1_idx];
+                        sk_bp = std::min<uint32_t>(fb, ext_bp(c1_ref));
+                        is_irep = compute_chain_intra_repeat(a1_ptr, a1_len, s1v.size(), c1_ref, ts.cs1);
                     } else {
-                        is_irep = compute_chain_intra_repeat(a2_ptr, a2_len, s2v.size(), ts.cs2.chains[h.c2_idx], ts.cs2);
+                        const auto& c2_ref = ts.cs2.chains[h.c2_idx];
+                        sk_bp = std::min<uint32_t>(fb, ext_bp(c2_ref));
+                        is_irep = compute_chain_intra_repeat(a2_ptr, a2_len, s2v.size(), c2_ref, ts.cs2);
                     }
                     uint16_t flags = 0;
                     if (is_sp_uniq && sp == best_sp) flags |= 1U;
@@ -3466,7 +3519,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                         gs.sum_e += h.n_eligible;
                         gs.n_chains += 1;
                         gs.sum_qerr_fp += fqfp;
-                        gs.n_qbases += fnq; gs.sk_bases += fb;
+                        gs.n_qbases += fnq; gs.sk_bases += sk_bp;
                         if ((flags & 1U) && __atomic_load_n(&g_spu_unif_full[g], __ATOMIC_RELAXED) == 0U) {
                             ts.spu_bin_events.push_back({g, static_cast<uint32_t>(fsig64 & 0xFFFFFFFFULL), static_cast<uint16_t>(mb), 0U});
                         }
@@ -3680,6 +3733,32 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 }
                 ts.amr_t_ops.clear();
                 ts.amr_t_hits.clear();
+            }
+            if (!ts.amr_gap_evs.empty()) {
+                for (const auto& ge : ts.amr_gap_evs) {
+                    if (ge.a >= na) continue;
+                    const uint32_t nb = idx.amr[ge.a].n_bins_total;
+                    if (nb == 0U || ge.b_lo >= nb) continue;
+                    const uint32_t bhi = std::min<uint32_t>(ge.b_hi, nb - 1U);
+                    if (ge.b_lo > bhi) continue;
+                    if (!a_bridge[ge.a]) {
+                        a_bridge[ge.a].reset(new pdetail::AmrBridgeBin[MAX_AMR_BINS]());
+                    }
+                    auto* br = a_bridge[ge.a].get();
+                    const uint64_t n_gb = static_cast<uint64_t>(bhi - ge.b_lo + 1U);
+                    const uint64_t base_bp = static_cast<uint64_t>(ge.gap_bp) / n_gb;
+                    const uint64_t rem_bp = static_cast<uint64_t>(ge.gap_bp) % n_gb;
+                    for (uint32_t b = ge.b_lo; b <= bhi; ++b) {
+                        br[b].n_span += 1U;
+                        br[b].sum_i_ext += static_cast<uint64_t>(ge.i_ext);
+                        br[b].sum_d_ov += static_cast<uint64_t>(ge.d_ov);
+                        br[b].sum_bin_bp += base_bp + ((static_cast<uint64_t>(b - ge.b_lo) < rem_bp) ? 1ULL : 0ULL);
+                    }
+                }
+                ts.amr_gap_evs.clear();
+                if (ts.amr_gap_evs.capacity() > 32768U) {
+                    std::vector<pdetail::ThreadScratch::AmrGapEv>().swap(ts.amr_gap_evs);
+                }
             }
             if (!ts.amr_d_hits.empty()) {
                 for (const auto& h : ts.amr_d_hits) {
@@ -4168,6 +4247,50 @@ inline int profile_reads(const ProfileConfig& cfg) {
             }
             apply_amr_ext_bins(ts, ts.tmp_amr_t);
             apply_amr_ext_bins(ts, ts.tmp_amr_d);
+            for (const auto& fh : ts.tmp_amr_t) {
+                if (fh.q_dll > 1U || !fh.concordant || fh.c1_idx < 0 || fh.c2_idx < 0) continue;
+                const uint32_t a = fh.entity_id;
+                if (a >= na ||
+                    static_cast<size_t>(fh.c1_idx) >= ts.cs1.chains.size() ||
+                    static_cast<size_t>(fh.c2_idx) >= ts.cs2.chains.size()) continue;
+                const ReadChain& ca = ts.cs1.chains[static_cast<size_t>(fh.c1_idx)];
+                const ReadChain& cb = ts.cs2.chains[static_cast<size_t>(fh.c2_idx)];
+                const ReadChain& fwd = (ca.orient == 0U) ? ca : cb;
+                const ReadChain& rev = (ca.orient == 0U) ? cb : ca;
+                const uint64_t ext_lo = std::min<uint64_t>(fwd.ext_start, rev.ext_start);
+                const uint64_t ext_hi = std::max<uint64_t>(fwd.ext_end, rev.ext_end);
+                const uint64_t i_ext64 = (ext_hi > ext_lo) ? (ext_hi - ext_lo) : 0ULL;
+                uint64_t d_ov64 = 0ULL;
+                if (rev.ref_start > fwd.ref_end) {
+                    const uint64_t r1_cap = std::min<uint64_t>(rev.ref_start, fwd.ext_end);
+                    if (r1_cap > fwd.ref_end) d_ov64 += (r1_cap - fwd.ref_end);
+                    const uint64_t r2_flr = std::max<uint64_t>(fwd.ref_end, rev.ext_start);
+                    if (rev.ref_start > r2_flr) d_ov64 += (rev.ref_start - r2_flr);
+                }
+                const uint64_t km_u = static_cast<uint64_t>(K_MER);
+                if (fh.start_bin2 != UINT16_MAX && fh.start_bin2 > static_cast<uint32_t>(fh.m1_ebin) + 1U) {
+                    const uint64_t gbp = std::max<uint64_t>(1ULL, idx.amr[a].gene_bp);
+                    auto clamp_iv2 = [&](const ReadChain& rc) noexcept -> std::pair<uint64_t, uint64_t> {
+                        const uint64_t min_s = (rc.ref_start > km_u) ? (rc.ref_start - km_u) : 0ULL;
+                        const uint64_t max_e = std::min<uint64_t>(gbp, rc.ref_end + km_u);
+                        const uint64_t s = std::min<uint64_t>(std::max<uint64_t>(rc.ext_start, min_s), gbp);
+                        const uint64_t e = std::clamp<uint64_t>(std::min<uint64_t>(rc.ext_end, max_e), s, gbp);
+                        return {s, e};
+                    };
+                    auto [s1_b, e1_b] = clamp_iv2(ca);
+                    auto [s2_b, e2_b] = clamp_iv2(cb);
+                    if (s2_b < s1_b) { std::swap(s1_b, s2_b); std::swap(e1_b, e2_b); }
+                    const uint64_t gap_bp64 = (s2_b > e1_b) ? (s2_b - e1_b) : 0ULL;
+                    ts.amr_gap_evs.push_back({
+                        a,
+                        static_cast<uint16_t>(fh.m1_ebin + 1U),
+                        static_cast<uint16_t>(fh.start_bin2 - 1U),
+                        static_cast<uint16_t>(std::min<uint64_t>(static_cast<uint64_t>(PE_MAX_INSERT), i_ext64)),
+                        static_cast<uint16_t>(std::min<uint64_t>(static_cast<uint64_t>(UINT16_MAX), d_ov64)),
+                        static_cast<uint16_t>(std::min<uint64_t>(static_cast<uint64_t>(UINT16_MAX), gap_bp64)),
+                    });
+                }
+            }
             if (!ts.tmp_amr_t.empty()) {
                 const uint32_t off = static_cast<uint32_t>(ts.amr_t_hits.size());
                 ts.amr_t_hits.insert(ts.amr_t_hits.end(), ts.tmp_amr_t.begin(), ts.tmp_amr_t.end());
@@ -4304,7 +4427,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 auto& ts = tscratch[static_cast<size_t>(tid)];
 
                 #ifdef _OPENMP
-                #pragma omp for schedule(dynamic, 4)
+                #pragma omp for schedule(static, 4)
                 #endif
                 for (size_t tile = 0; tile < n_tiles; ++tile) {
                     const size_t i0 = tile * pdetail::CLS_TILE;
@@ -4425,7 +4548,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 for (uint32_t s = 0; s < n_stripes; ++s) my_sk[s].clear();
 
                 #ifdef _OPENMP
-                #pragma omp for schedule(dynamic, 4)
+                #pragma omp for schedule(static, 4)
                 #endif
                 for (size_t tile = 0; tile < n_tiles; ++tile) {
                     const size_t i0 = tile * pdetail::CLS_TILE;
@@ -5010,7 +5133,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
                     auto& ts = tscratch[static_cast<size_t>(tid)];
 
                     #ifdef _OPENMP
-                    #pragma omp for schedule(dynamic, 4)
+                    #pragma omp for schedule(static, 4)
                     #endif
                     for (size_t tile = 0; tile < n_tiles; ++tile) {
                         const size_t i0 = tile * pdetail::CLS_TILE;
@@ -5280,6 +5403,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
 
         ec_map.merge_from(ts.local_ec);
         ts.local_ec.clear_and_free();
+        for (uint32_t hi = 0U; hi < pdetail::ThreadScratch::MIC_HLL_M; ++hi) {
+            if (ts.mic_hll[hi] > tot_mic_hll[hi]) tot_mic_hll[hi] = ts.mic_hll[hi];
+        }
     }
     std::vector<pdetail::ThreadScratch>().swap(tscratch);
     std::vector<uint32_t>().swap(tmp_id_map);
@@ -5420,9 +5546,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
     sh_grps.clear_and_free();
     std::vector<std::unique_ptr<uint64_t[]>> g_bins_out_touch(ng);
     auto mark_out_touch = [&](uint32_t mg, uint32_t g, uint16_t bb) noexcept {
-        if (mg < sh_win_sp.size() && g < ng && bb < BIN_WORDS * 64U) {
+        if (g >= ng || bb >= BIN_WORDS * 64U) return;
+        const uint32_t sp_g = idx.genomes[g].species_idx;
+        if (mg < sh_win_sp.size()) {
             const uint32_t win = sh_win_sp[mg];
-            if (win != UINT32_MAX && idx.genomes[g].species_idx != win) {
+            if (win < ns && win != UINT32_MAX && win != sp_g && sp_outranks(win, sp_g)) {
                 pdetail::ensure_words(g_bins_out_touch[g], BIN_WORDS)[bb >> 6] |= (1ULL << (bb & 63U));
             }
         }
@@ -5520,7 +5648,10 @@ inline int profile_reads(const ProfileConfig& cfg) {
     const double z_jensen = inv_norm_sf(alpha_fdr);
     double theta_host = 0.0;
     double var_theta_host = 1.0;
-    if (has_host && host_ooa_n >= 2ULL && host_ooa_e4 > 0ULL && host_ooa_nd > 0ULL) {
+    const double mu_host_bleed = (host_p0 + alpha_fdr) * static_cast<double>(n_reads_micro);
+    const bool host_above_bleed = (n_reads_micro == 0ULL) ||
+        (poisson_log10_bf(static_cast<double>(n_reads_host), mu_host_bleed) >= MIN_LOG10_BF);
+    if (has_host && host_above_bleed && host_ooa_n >= 2ULL && host_ooa_e4 > 0ULL && host_ooa_nd > 0ULL) {
         const double sy = 0.25 * static_cast<double>(host_ooa_y4);
         const double se = 0.25 * static_cast<double>(host_ooa_e4);
         const double syy = 0.0625 * static_cast<double>(host_ooa_yy16);
@@ -5913,7 +6044,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
             se_th_hi_g = 0.005;
         }
         g_eps[g] = eps_g;
-        AniDual ad = finalize_ani_dual(g_ooa_raw[g], g_jack[g], eps_g, se_th_lo_g, se_th_hi_g, z_rank);
+        const uint32_t n_bins_tot = (idx.genomes[g].n_bins_total > 0U)
+            ? idx.genomes[g].n_bins_total
+            : idx.genomes[g].n_bins_indexable;
+        AniDual ad = finalize_ani_dual(g_ooa_raw[g], g_jack[g], eps_g, se_th_lo_g, se_th_hi_g, z_rank,
+                                       g_obs_bins_best[g], n_bins_tot);
         g_ani[g].ani = ad.ani; g_ani[g].se = ad.se;
         g_ani_ooa[g] = ad.ani_ooa; g_ani_ooa_lo[g] = ad.ani_ooa_lo; g_ani_lo_call[g] = ad.ani_lo_call; g_ani_hi_call[g] = ad.ani_hi_call;
         g_ani_jack[g] = ad.ani_jack; g_se_jack[g] = ad.se_jack;
@@ -6100,20 +6235,21 @@ inline int profile_reads(const ProfileConfig& cfg) {
         double dom_gr = -1.0;
         for (size_t u = 0; u < mlen; ++u) {
             uint8_t qd = static_cast<uint8_t>(mem[u] & 0xFFU);
-            if (qd > 16) continue;
             uint32_t g = mem[u] >> 8;
-            if (em.est_reads[g] > dom_gr || (em.est_reads[g] == dom_gr && qd < dom_gqd)) { dom_gr = em.est_reads[g]; dom_g = g; dom_gqd = qd; }
+            const double wg = em.est_reads[g] * qd_wt[std::min<size_t>(MAX_QDLL, qd)];
+            if (wg > dom_gr || (wg == dom_gr && qd < dom_gqd)) { dom_gr = wg; dom_g = g; dom_gqd = qd; }
         }
         if (dom_gr <= 0.0) return;
         uint32_t dom_sp = idx.genomes[dom_g].species_idx;
-        double rate_g = std::clamp(g_eps[dom_g] + dom_div(dom_g), 0.0, MAX_DNA_ERR_RATE) * qd_wt[dom_gqd];
+        const double eps_bleed_g = g_eps[dom_g] / (1.0 + 0.5 * static_cast<double>(K_MER - 1) * g_eps[dom_g]);
+        const double base_rate_g = std::clamp(eps_bleed_g + dom_div(dom_g), 0.0, MAX_DNA_ERR_RATE);
         double cnt = static_cast<double>(count);
         for (size_t u = 0; u < mlen; ++u) {
             uint8_t qd = static_cast<uint8_t>(mem[u] & 0xFFU);
-            if (qd > 16) continue;
             uint32_t g = mem[u] >> 8;
             if (g != dom_g && em.est_reads[dom_g] > em.est_reads[g]) {
-                g_bleed_mu[g] += cnt * rate_g;
+                const uint32_t mid_qd = (static_cast<uint32_t>(dom_gqd) + static_cast<uint32_t>(qd)) / 2U;
+                g_bleed_mu[g] += cnt * base_rate_g * qd_wt[std::min<size_t>(MAX_QDLL, mid_qd)];
             }
         }
         seen_sp_buf.clear();
@@ -6123,7 +6259,6 @@ inline int profile_reads(const ProfileConfig& cfg) {
         double best_dom_sr = -1.0;
         for (size_t u = 0; u < mlen; ++u) {
             uint8_t qd = static_cast<uint8_t>(mem[u] & 0xFFU);
-            if (qd > 16) continue;
             uint32_t g = mem[u] >> 8;
             uint32_t sp = idx.genomes[g].species_idx;
             size_t si = seen_sp_buf.size();
@@ -6139,8 +6274,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
         }
         for (size_t k = 0; k < seen_sp_buf.size(); ++k) {
             uint32_t sp = seen_sp_buf[k];
-            if (sp_em_reads[sp] > best_dom_sr || (sp_em_reads[sp] == best_dom_sr && seen_sp_qd[k] < best_dom_sqd)) {
-                best_dom_sr = sp_em_reads[sp];
+            const double ws = sp_em_reads[sp] * qd_wt[std::min<size_t>(MAX_QDLL, seen_sp_qd[k])];
+            if (ws > best_dom_sr || (ws == best_dom_sr && seen_sp_qd[k] < best_dom_sqd)) {
+                best_dom_sr = ws;
                 best_dom_sp = sp;
                 best_dom_sqd = seen_sp_qd[k];
             }
@@ -6148,10 +6284,13 @@ inline int profile_reads(const ProfileConfig& cfg) {
         uint32_t dbg_id = sp_best_g[best_dom_sp];
         double dom_sp_eps = (dbg_id != UINT32_MAX) ? g_eps[dbg_id] : eps_hat;
         double dom_sp_div = (dbg_id != UINT32_MAX) ? dom_div(dbg_id) : dom_div(dom_g);
-        double rate_sp = std::clamp(dom_sp_eps + dom_sp_div, 0.0, MAX_DNA_ERR_RATE) * qd_wt[best_dom_sqd];
-        for (uint32_t sp : seen_sp_buf) {
+        const double eps_bleed_sp = dom_sp_eps / (1.0 + 0.5 * static_cast<double>(K_MER - 1) * dom_sp_eps);
+        const double base_rate_sp = std::clamp(eps_bleed_sp + dom_sp_div, 0.0, MAX_DNA_ERR_RATE);
+        for (size_t k = 0; k < seen_sp_buf.size(); ++k) {
+            const uint32_t sp = seen_sp_buf[k];
             if (sp != best_dom_sp && sp_em_reads[best_dom_sp] > sp_em_reads[sp]) {
-                sp_bleed_mu[sp] += cnt * rate_sp;
+                const uint32_t mid_sqd = (static_cast<uint32_t>(best_dom_sqd) + static_cast<uint32_t>(seen_sp_qd[k])) / 2U;
+                sp_bleed_mu[sp] += cnt * base_rate_sp * qd_wt[std::min<size_t>(MAX_QDLL, mid_sqd)];
             }
         }
     });
@@ -6228,6 +6367,27 @@ inline int profile_reads(const ProfileConfig& cfg) {
     std::vector<double> sp_pvals(ns, 1.0);
     std::vector<double> sp_scores(ns, 0.0);
 
+    // Microbial library cross-talk / index-hopping background rate per distinct microbial signature
+    // (scales strictly with assigned microbial fragments, leaving host-rich clinical spike-ins unaffected).
+    static constexpr double RHO_XTALK = 5e-6;
+    double tot_mic_em_xtalk = 0.0;
+    {
+        constexpr double HLL_M = static_cast<double>(pdetail::ThreadScratch::MIC_HLL_M);
+        constexpr double HLL_ALPHA = 0.7213 / (1.0 + 1.079 / HLL_M);
+        double inv_sum = 0.0;
+        uint32_t zeros = 0U;
+        for (uint8_t r : tot_mic_hll) {
+            inv_sum += std::ldexp(1.0, -static_cast<int>(r));
+            if (r == 0U) ++zeros;
+        }
+        const double e_raw = HLL_ALPHA * HLL_M * HLL_M / inv_sum;
+        if (e_raw <= 2.5 * HLL_M && zeros > 0U) {
+            tot_mic_em_xtalk = HLL_M * std::log(HLL_M / static_cast<double>(zeros));
+        } else {
+            tot_mic_em_xtalk = e_raw;
+        }
+    }
+    const double mu_xtalk = RHO_XTALK * tot_mic_em_xtalk;
     for (uint32_t sp = 0; sp < ns; ++sp) {
         auto& ev = sp_eval[sp];
         ev.sp = sp;
@@ -6260,10 +6420,25 @@ inline int profile_reads(const ProfileConfig& cfg) {
         double f_cons = std::pow(std::clamp(g_ani_ooa[bg], 0.5, 1.0), static_cast<double>(K_MER));
         uint32_t eff_b = static_cast<uint32_t>(std::llround(static_cast<double>(tot_b) * f_cons));
         eff_b = std::clamp(eff_b, std::min<uint32_t>(tot_b, 32U), tot_b);
+        double obs_b_occ_d = static_cast<double>(obs_b);
+        double u_occ_eff = u_for_occ;
+        if (use_spu && g_obs_bins_best[bg] > obs_b && g_raw_best[bg] > 0ULL && eff_b > 0U && g_ani_jack[bg] >= SPECIES_ANI_CUTOFF) {
+            const double w_em = std::clamp(sp_em_reads[sp] / static_cast<double>(g_raw_best[bg]), 0.0, 1.0);
+            const double w_br = std::clamp(static_cast<double>(g_obs_bins_best[bg]) / static_cast<double>(eff_b), 0.0, 1.0);
+            const double w_pure = (sp_em_reads[sp] > 0.0)
+                ? (sp_em_reads[sp] / (sp_em_reads[sp] + static_cast<double>(MAX_QDLL) * sp_bleed_mu[sp]))
+                : 0.0;
+            const double wb = w_em * w_br * w_pure;
+            const double w_post = wb * wb;
+            obs_b_occ_d += w_post * static_cast<double>(g_obs_bins_best[bg] - obs_b);
+            if (g_uniq_best[bg] > u_for_occ) {
+                u_occ_eff += w_post * (g_uniq_best[bg] - u_for_occ);
+            }
+        }
         double eu_eff = 0.0, eu_all = 0.0, dummy = 0.0;
-        nb_occupancy_moments(u_for_occ, eff_b, psi_for_occ, eu_eff, dummy);
+        nb_occupancy_moments(u_occ_eff, eff_b, psi_for_occ, eu_eff, dummy);
         nb_occupancy_moments(g_uniq_best[bg], eff_b, g_psi_best[bg], eu_all, dummy);
-        double unif_u_eff = (eu_eff > 0.0) ? (static_cast<double>(obs_b) / eu_eff) : 0.0;
+        double unif_u_eff = (eu_eff > 0.0) ? (obs_b_occ_d / eu_eff) : 0.0;
         double unif_all_u = (eu_all > 0.0) ? (static_cast<double>(g_obs_bins_best[bg]) / eu_all) : 0.0;
         static constexpr uint64_t ZERO_BINS[BIN_WORDS] = {0ULL};
         const uint64_t* bm_occ = use_spu
@@ -6299,11 +6474,35 @@ inline int profile_reads(const ProfileConfig& cfg) {
                  && raw_unif_ok
                  && span_ok;
 
-        double mu_bg = r_bg_decoy * static_cast<double>(idx.species[sp].rep_bp) + sp_bleed_mu[sp] + 1e-4;
-        uint64_t u_cnt = static_cast<uint64_t>(std::llround(u_test));
+        double mu_decoy = r_bg_decoy * static_cast<double>(idx.species[sp].rep_bp) + 1e-4;
+        double mu_bleed = mu_decoy + sp_bleed_mu[sp];
+        double mu_xt_sp = mu_decoy + mu_xtalk;
+        double u_lw = u_test;
+        if (use_spu && eff_b > 0U && obs_b > 0U && u_test > static_cast<double>(obs_b)) {
+            const double b_acc = static_cast<double>(eff_b);
+            const double mfl_sp = (sp_em_reads[sp] > 0.0) ? (sp_em_bases[sp] / sp_em_reads[sp]) : 0.0;
+            const double bin_bp = static_cast<double>(idx.genomes[bg].genome_bp) /
+                                  static_cast<double>(std::max<uint32_t>(1U, tot_b));
+            const double b_per_frag = (bin_bp > 0.0) ? std::max(1.0, mfl_sp / bin_bp) : 1.0;
+            const double m_eff = static_cast<double>(obs_b) * b_per_frag;
+            const double q_unocc = std::clamp(1.0 - m_eff / b_acc, 0.0, 1.0);
+            const double se_sat = std::sqrt(std::max(0.0, b_acc * q_unocc * (1.0 - q_unocc))) * (1.0 - q_unocc);
+            const double m_use = m_eff + z_rank * se_sat;
+            if (m_use < b_acc) {
+                u_lw = std::clamp(-b_acc * std::log1p(-m_use / b_acc),
+                                  std::min(u_test, static_cast<double>(obs_b)),
+                                  u_test);
+            }
+        }
+        uint64_t u_cnt_lw = static_cast<uint64_t>(std::llround(u_lw));
+        uint64_t u_cnt_raw = static_cast<uint64_t>(std::llround(u_test));
         if (ev.occ_ok) {
-            ev.p_val = poisson_sf(u_cnt, mu_bg);
-            ev.log10_bf = poisson_log10_bf(u_test, mu_bg);
+            double p_bleed = poisson_sf(u_cnt_lw, mu_bleed);
+            double p_xt = poisson_sf(u_cnt_raw, mu_xt_sp);
+            double bf_bleed = poisson_log10_bf(u_lw, mu_bleed);
+            double bf_xt = poisson_log10_bf(u_test, mu_xt_sp);
+            ev.p_val = std::max(p_bleed, p_xt);
+            ev.log10_bf = std::min(bf_bleed, bf_xt);
             sp_pvals[sp] = ev.p_val;
             sp_scores[sp] = ev.log10_bf;
         } else {
@@ -6341,10 +6540,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
         }
     }
 
-    // 11b. Seed-free coherent shared-library physical fragment-law filter (E4a):
-    // rejects minority non-anchor called species (< 1/M share, >= 16 deduplicated fragments)
-    // whose paired-end fragment law belongs to a coherent foreign library, calibrated against
-    // native anchors (>= 0.5% microbial share and >= 256 deduplicated fragments) at FWER --alpha.
+    // 11b. Seed-free coherent shared-library physical fragment-law filter:
+    // rejects minority (< 50% read share) species whose paired-end fragment law belongs to
+    // a coherent foreign library under continuous Shannon-scaled Cauchy-robust anchor weighting
+    // and --alpha-monotone cluster bar ln((M_cand / 0.01) * max(0.1, alpha_fdr / 0.01)).
+    std::vector<uint64_t> lof_filtered_taxids;
     if (is_pe && !sp_lof_acc.empty()) {
         std::vector<uint64_t> sp_taxids(ns, 0ULL);
         std::vector<uint8_t> sp_phys_cand(ns, 0U);
@@ -6365,10 +6565,21 @@ inline int profile_reads(const ProfileConfig& cfg) {
             auto lof_rej = compute_coherent_lof_rejections(ns, sp_lof_acc, sp_em_reads, sp_taxids, sp_phys_cand, alpha_fdr);
             for (uint32_t sp = 0; sp < ns; ++sp) {
                 if (lof_rej[sp]) {
+                    if (sp_eval[sp].called_species) {
+                        lof_filtered_taxids.push_back(idx.species[sp].species_taxid);
+                    }
                     sp_eval[sp].present = false;
                     sp_eval[sp].called_species = false;
                     sp_eval[sp].ascent_rank = 8;
                     sp_eval[sp].q_val = 1.0;
+                }
+            }
+        }
+        for (const auto& acc : sp_lof_acc) {
+            for (const auto& r : acc.recs) {
+                if (r.ins > 0U && r.ins <= static_cast<uint16_t>(PE_MAX_INSERT)) {
+                    chrom_ins_hist[r.ins] += 1ULL;
+                    ++n_chrom_ins;
                 }
             }
         }
@@ -6430,6 +6641,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
         const double cov_eff = std::max(bc.cov, cov_ht);
         double b_cov = cov_eff * static_cast<double>(std::max<uint64_t>(1, idx.genomes[bg].genome_bp)) / k_frac;
         if (!std::isfinite(b_cov) || b_cov <= 0.0) continue;
+        b_cov = std::max(b_cov, bc.clean_frac * ref_bases);
         double p_obs = static_cast<double>(bc.n_nz) / static_cast<double>(bc.n_slots);
         double occ_cons = std::min(1.0, p_obs / std::max(1e-9, c_jack));
         double se_ooa_e = 0.25 * static_cast<double>(g_ooa_e4[bg]);
@@ -6679,25 +6891,81 @@ inline int profile_reads(const ProfileConfig& cfg) {
         }
     }
 
+    bool has_sample_ins = false;
+    double sample_ins_med = 0.0, sample_ins_sd = 30.0, sample_ins_n = 64.0;
+    if (is_pe && n_chrom_ins >= 64ULL) {
+        const uint64_t tot_ins_n = n_chrom_ins;
+        sample_ins_n = static_cast<double>(tot_ins_n);
+        const uint64_t half_n = (tot_ins_n + 1ULL) / 2ULL;
+        uint64_t cum = 0ULL;
+        size_t med_i = 0U;
+        for (size_t iv = 0U; iv <= static_cast<size_t>(PE_MAX_INSERT); ++iv) {
+            cum += chrom_ins_hist[iv];
+            if (cum >= half_n) { med_i = iv; break; }
+        }
+        sample_ins_med = static_cast<double>(med_i);
+        std::array<uint64_t, static_cast<size_t>(PE_MAX_INSERT) + 1U> dev_hist{};
+        for (size_t iv = 0U; iv <= static_cast<size_t>(PE_MAX_INSERT); ++iv) {
+            if (chrom_ins_hist[iv] == 0ULL) continue;
+            const size_t dv = (iv >= med_i) ? (iv - med_i) : (med_i - iv);
+            dev_hist[dv] += chrom_ins_hist[iv];
+        }
+        uint64_t cum_d = 0ULL;
+        size_t mad_i = 0U;
+        for (size_t dv = 0U; dv <= static_cast<size_t>(PE_MAX_INSERT); ++dv) {
+            cum_d += dev_hist[dv];
+            if (cum_d >= half_n) { mad_i = dv; break; }
+        }
+        sample_ins_sd = std::max(20.0, 1.4826 * static_cast<double>(mad_i));
+        has_sample_ins = true;
+    }
+
     // Per-allele evidence that does not depend on the abundance fit.
     std::vector<double> a_cov(na, 0.0), a_depth(na, 0.0), a_ani(na, 0.5), a_flip(na, 1.0 / 3.0), a_mu(na, 1e-4);
     std::vector<uint8_t> a_alive(na, 0);
+    const double km_d_amr = static_cast<double>(K_MER);
+    const double ws_d_amr = static_cast<double>(W_SYN);
     for (uint32_t a = 0; a < na; ++a) {
         a_mu[a] = r_amr_bg * static_cast<double>(idx.amr[a].gene_bp) + 1e-4;
         if (a_raw_best[a] == 0) continue;
-        uint32_t ob = popcount_words(a_bins.data() + static_cast<size_t>(a) * 4, 4);
-        a_cov[a] = static_cast<double>(ob) / static_cast<double>(idx.amr[a].n_bins_indexable);
-        a_depth[a] = static_cast<double>(a_cov_bases[a]) / static_cast<double>(std::max<uint64_t>(1, idx.amr[a].gene_bp));
         double p_s = estimate_p_surv_truncated(static_cast<double>(a_sum_n[a]),
                                                static_cast<double>(a_sum_e[a]),
                                                static_cast<double>(a_n_chains[a]));
-        double id_k = (p_s > 0.0) ? std::pow(p_s, 1.0 / static_cast<double>(K_MER)) : 0.0;
+        double id_k = (p_s > 0.0) ? std::pow(p_s, 1.0 / km_d_amr) : 0.0;
         a_ani[a] = (p_s > 0.0) ? std::clamp(id_k / std::max(1.0 - MAX_DNA_ERR_RATE, 1.0 - eps_hat), 0.5, 1.0) : 0.5;
+        if (has_sample_ins && a_bridge[a]) {
+            const uint32_t nb = idx.amr[a].n_bins_total;
+            uint64_t* bm = a_bins.data() + static_cast<size_t>(a) * 4;
+            const auto* br = a_bridge[a].get();
+            const double p_al = std::clamp(std::pow(a_ani[a], km_d_amr), 1e-4, 1.0 - 1e-4);
+            for (uint32_t b = 0U; b < nb; ++b) {
+                if ((bm[b >> 6] & (1ULL << (b & 63U))) != 0ULL) continue;
+                const uint32_t n_sp = br[b].n_span;
+                if (n_sp < static_cast<uint32_t>(MIN_CHAIN_SEEDS)) continue;
+                const double ns_d = static_cast<double>(n_sp);
+                const double mean_i = static_cast<double>(br[b].sum_i_ext) / ns_d;
+                const double i_cap = sample_ins_med + z_rank * sample_ins_sd * std::sqrt(1.0 / ns_d + 1.0 / sample_ins_n);
+                if (mean_i > i_cap) continue;
+                const double mean_dov = static_cast<double>(br[b].sum_d_ov) / ns_d;
+                const double m_miss = std::max(0.0, mean_dov - 2.0 * ws_d_amr) / ws_d_amr;
+                // Expected missed surviving open syncmers <= 1 per mate overhang (2.0 across the pair).
+                if (p_al * m_miss <= 2.0) {
+                    bm[b >> 6] |= (1ULL << (b & 63U));
+                    a_cov_bases[a] = std::min<uint64_t>(
+                        idx.amr[a].gene_bp * a_raw_best[a],
+                        a_cov_bases[a] + br[b].sum_bin_bp);
+                }
+            }
+        }
+        uint32_t ob = popcount_words(a_bins.data() + static_cast<size_t>(a) * 4, 4);
+        a_cov[a] = static_cast<double>(ob) / static_cast<double>(idx.amr[a].n_bins_indexable);
+        a_depth[a] = static_cast<double>(a_cov_bases[a]) / static_cast<double>(std::max<uint64_t>(1, idx.amr[a].gene_bp));
         // Chance that a read of this allele shows one given other base at one given position:
         // its observed per-base mismatch rate (sequencing error plus divergence) over 3 bases.
         a_flip[a] = (1.0 - id_k) / 3.0;
         a_alive[a] = (a_cov[a] >= AMR_MIN_COV_FRAC) ? 1 : 0;
     }
+    std::vector<std::unique_ptr<pdetail::AmrBridgeBin[]>>().swap(a_bridge);
 
     // Candidates. Pass 1 (above) fits every allele against every other, which attributes each
     // read to the label that explains it best, callable or not. A callable allele is a
@@ -7337,6 +7605,16 @@ inline int profile_reads(const ProfileConfig& cfg) {
         "  \"amr_em_passes\": " + std::to_string(amr_em_passes) + ",\n"
         "  \"amr_em_iterations\": " + std::to_string(amr_em_iterations) + ",\n"
         "  \"amr_em_converged\": " + std::string(amr_em_converged ? "true" : "false") + ",\n"
+        "  \"n_lof_filtered\": " + std::to_string(lof_filtered_taxids.size()) + ",\n"
+        "  \"lof_filtered_taxids\": [" + [&]() {
+            std::sort(lof_filtered_taxids.begin(), lof_filtered_taxids.end());
+            std::string s;
+            for (size_t ui = 0; ui < lof_filtered_taxids.size(); ++ui) {
+                if (ui > 0U) s += ", ";
+                s += std::to_string(lof_filtered_taxids[ui]);
+            }
+            return s;
+        }() + "],\n"
         "  \"nan_count\": " + std::to_string(nan_cnt) + ",\n"
         "  \"inf_count\": " + std::to_string(inf_cnt) + ",\n"
         "  \"peak_rss_mb\": " + pdetail::fmt_f(peak_rss, 2, nan_cnt, inf_cnt) + ",\n"

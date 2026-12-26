@@ -178,7 +178,7 @@ def test_mech_a_clean_bin_occupancy_rejects_shared_island_hitchhiker(tmp_path: P
     assert 1002 not in called, f"Hitchhiker with only 1 clean bin must NOT be called: {called.get(1002)}"
 
 
-def test_mech_fix1_outranker_eps_hat_exclusion_preserves_minor_sibling(tmp_path: Path):
+def test_mech_outranker_eps_hat_exclusion_preserves_minor_sibling(tmp_path: Path):
     """Outranked minor close relatives MUST be excluded from the microbial eps_hat pool.
 
     With mosaic deletion on dominant Sp1 (skipped by physical consistency guard) + 2x mosaic
@@ -348,16 +348,18 @@ def test_mech_amr_clamped_projected_extents_and_unbridged_pe(tmp_path: Path):
     assert "A_TRUNC_5P" not in amr150, f"5'-truncated 60% paralog must be rejected by ref_start clamp: {amr150.get('A_TRUNC_5P')}"
     assert "A_OVERLAP" in amr150, f"Overlapping paired-end AMR gene must be called: {amr150}"
     ovl_depth = float(amr150["A_OVERLAP"]["mean_depth"])
-    assert 1.15 <= ovl_depth <= 2.2, f"Overlapping mates physical mean_depth out of expected [1.15, 2.2] range: {ovl_depth}"
+    assert 1.15 <= ovl_depth <= 1.60, f"Overlapping mates physical mean_depth out of expected [1.15, 1.60] range: {ovl_depth}"
 
 
-def test_mech_fix4_e4a_alpha_wiring_and_honest_anchor_contract(tmp_path: Path):
-    """Direct C++ test for coherent paired-end outlier rejection verifying:
-      (a) Genuine `--alpha` wiring (`ln(M / alpha)`): a borderline foreign cluster is REJECTED at
-          `alpha = 0.05` and KEPT at `alpha = 1e-8` (fails if `100.0` is hardcoded!).
-      (b) Exact permutation invariance across >45k records + duplicates.
-      (c) Ultra-rare native co-infection (`5e-5`) survives while strong 4-species foreign cluster is rejected.
-      (d) Documented `0.5%` native-anchor threshold behaves honestly (`0.49%` rejected vs `0.51%` kept).
+def test_mech_outlier_alpha_wiring_and_continuous_anchor_contract(tmp_path: Path):
+    """Direct C++ test for continuous Shannon-scaled Cauchy-robust paired-end outlier rejection verifying:
+      (a) Right-direction `--alpha` monotonicity (`C(alpha_1) <= C(alpha_2)`): tightening `--alpha`
+          lowers the rejection bar `ln((M_cand / 0.01) * max(0.1, alpha / 0.01))` (more conservative
+          species calling, matching primary FDR direction) while responsive to `alpha_fdr`.
+      (b) Continuous abundance-information weighting eliminates the `0.5%` anchor-share step:
+          a coherent foreign contaminant + companion are rejected smoothly across `0.49%`, `0.51%`, and `2.0%` share.
+      (c) Leave-self-out reference mean and Cauchy anchor reweighting reject a `25%`-share high-fragment
+          foreign contaminant without corrupting native between-species scatter.
     """
     cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("c++") or shutil.which("clang++")
     assert cxx, "No C++20 compiler available"
@@ -373,48 +375,61 @@ def test_mech_fix4_e4a_alpha_wiring_and_honest_anchor_contract(tmp_path: Path):
         "int main() {\n"
         "    uint64_t st = 987654321ULL;\n"
         "    auto nxt = [&]() { st = st * 6364136223846793005ULL + 1442695040888963407ULL; return st; };\n"
-        "    // (a) Borderline foreign cluster responsive to alpha_fdr:\n"
-        "    //     3 native anchors (ins ~310, Q ~68) + 1 moderate-shift foreign species (20 frags, ins ~268, Q ~62)\n"
-        "    //     whose cluster log-BF sits strictly between ln(M/0.10) and ln(M/1e-10).\n"
-        "    std::vector<LofSpeciesAcc> sp_b(4);\n"
-        "    for (uint32_t s = 0; s < 3; ++s) {\n"
-        "        for (uint32_t i = 0; i < 600; ++i) {\n"
-        "            uint8_t qb = static_cast<uint8_t>(66 + (nxt() % 8));\n"
-        "            sp_b[s].push({s, i * 10U, 20U, static_cast<uint16_t>(295 + (nxt() % 50)), 100U, qb, static_cast<uint8_t>(qb - 2), 0U});\n"
+        "    // (a) Right-direction --alpha responsiveness across shift ladder:\n"
+        "    bool saw_strict_diff = false;\n"
+        "    for (int sh = 8; sh <= 60; sh += 2) {\n"
+        "        std::vector<LofSpeciesAcc> sp_b(4);\n"
+        "        for (uint32_t s = 0; s < 3; ++s) {\n"
+        "            for (uint32_t i = 0; i < 600; ++i) {\n"
+        "                uint8_t qb = static_cast<uint8_t>(66 + (nxt() % 8));\n"
+        "                sp_b[s].push({s, i * 10U, 20U, static_cast<uint16_t>(295 + (nxt() % 50)), 100U, qb, static_cast<uint8_t>(qb - 2), 0U});\n"
+        "            }\n"
+        "            sp_b[s].compact();\n"
         "        }\n"
-        "        sp_b[s].compact();\n"
+        "        for (uint32_t i = 0; i < 22; ++i) {\n"
+        "            uint8_t qb = static_cast<uint8_t>(66 - sh / 8 + (nxt() % 6));\n"
+        "            sp_b[3].push({3U, i * 10U, 19U, static_cast<uint16_t>(295 - sh + (nxt() % 44)), 100U, qb, static_cast<uint8_t>(qb - 2), 0U});\n"
+        "        }\n"
+        "        sp_b[3].compact();\n"
+        "        std::vector<double> em_b = {300000.0, 200000.0, 100000.0, 24.0};\n"
+        "        std::vector<uint64_t> tids_b = {1, 2, 3, 4};\n"
+        "        std::vector<uint8_t> cal_b(4, 1U);\n"
+        "        auto r_strict = compute_coherent_lof_rejections(4, sp_b, em_b, tids_b, cal_b, 1e-4);\n"
+        "        auto r_mid    = compute_coherent_lof_rejections(4, sp_b, em_b, tids_b, cal_b, 0.01);\n"
+        "        auto r_loose  = compute_coherent_lof_rejections(4, sp_b, em_b, tids_b, cal_b, 0.45);\n"
+        "        // Monotonicity: rejection at looser alpha implies rejection at stricter alpha => C(strict) <= C(loose)!\n"
+        "        assert(r_strict[3] >= r_mid[3] && r_mid[3] >= r_loose[3]);\n"
+        "        if (r_strict[3] == 1U && r_loose[3] == 0U) saw_strict_diff = true;\n"
         "    }\n"
-        "    // Moderate shift: 24 fragments shifted ~1.1 SD -> log-BF ~ 7-14 nats (rejected at alpha=0.05, kept at alpha=1e-10)\n"
-        "    for (uint32_t i = 0; i < 18; ++i) {\n"
-        "        uint8_t qb = static_cast<uint8_t>(65 + (nxt() % 6));\n"
-        "        sp_b[3].push({3U, i * 10U, 19U, static_cast<uint16_t>(275 + (nxt() % 42)), 100U, qb, static_cast<uint8_t>(qb - 2), 0U});\n"
-        "    }\n"
-        "    sp_b[3].compact();\n"
-        "    std::vector<double> em_b = {300000.0, 200000.0, 100000.0, 24.0};\n"
-        "    std::vector<uint64_t> tids_b = {1, 2, 3, 4};\n"
-        "    std::vector<uint8_t> cal_b(4, 1U);\n"
-        "    auto r_loose  = compute_coherent_lof_rejections(4, sp_b, em_b, tids_b, cal_b, 0.20);\n"
-        "    auto r_strict = compute_coherent_lof_rejections(4, sp_b, em_b, tids_b, cal_b, 1e-12);\n"
-        "    assert(r_loose[3] == 1U && r_strict[3] == 0U);\n"
+        "    assert(saw_strict_diff);\n"
         "\n"
-        "    // (d) Honest 0.5% anchor-share threshold check (0.49% rejected vs 0.51% promoted to anchor & kept)\n"
-        "    std::vector<LofSpeciesAcc> sp_s(4);\n"
-        "    for (uint32_t s = 0; s < 3; ++s) {\n"
-        "        for (uint32_t i = 0; i < 800; ++i) {\n"
-        "            uint8_t qb = static_cast<uint8_t>(68 + (nxt() % 6));\n"
-        "            sp_s[s].push({s, i * 10U, 20U, static_cast<uint16_t>(310 + (nxt() % 30)), 100U, qb, static_cast<uint8_t>(qb - 2), 0U});\n"
+        "    // (b) Smooth rejection across 0.49%, 0.51%, and 2.0% share (zero 0.5% anchor cliff) + leave-self-out at 25% share:\n"
+        "    for (double sh_pct : {0.0049, 0.0051, 0.0200, 0.2500}) {\n"
+        "        std::vector<LofSpeciesAcc> sp_s(5);\n"
+        "        for (uint32_t s = 0; s < 3; ++s) {\n"
+        "            for (uint32_t i = 0; i < 800; ++i) {\n"
+        "                uint8_t qb = static_cast<uint8_t>(68 + (nxt() % 6));\n"
+        "                sp_s[s].push({s, i * 10U, 20U, static_cast<uint16_t>(310 + (nxt() % 30)), 100U, qb, static_cast<uint8_t>(qb - 2), 0U});\n"
+        "            }\n"
+        "            sp_s[s].compact();\n"
         "        }\n"
-        "        sp_s[s].compact();\n"
+        "        for (uint32_t i = 0; i < 2000; ++i) {\n"
+        "            sp_s[3].push({3U, i * 10U, 14U, static_cast<uint16_t>(205 + (nxt() % 20)), 100U, static_cast<uint8_t>(54 + (nxt() % 4)), static_cast<uint8_t>(50 + (nxt() % 4)), 0U});\n"
+        "        }\n"
+        "        for (uint32_t i = 0; i < 45; ++i) {\n"
+        "            sp_s[4].push({4U, i * 10U, 14U, static_cast<uint16_t>(205 + (nxt() % 20)), 100U, static_cast<uint8_t>(54 + (nxt() % 4)), static_cast<uint8_t>(50 + (nxt() % 4)), 0U});\n"
+        "        }\n"
+        "        sp_s[3].compact(); sp_s[4].compact();\n"
+        "        double tot = 1000000.0;\n"
+        "        double e3 = tot * sh_pct;\n"
+        "        double rem = tot - e3 - 45.0;\n"
+        "        std::vector<double> em_s = {0.5 * rem, 0.3 * rem, 0.2 * rem, e3, 45.0};\n"
+        "        std::vector<uint64_t> tids_s = {1, 2, 3, 4, 5};\n"
+        "        std::vector<uint8_t> cal_s(5, 1U);\n"
+        "        auto r_s = compute_coherent_lof_rejections(5, sp_s, em_s, tids_s, cal_s, 0.01);\n"
+        "        assert(r_s[0] == 0U && r_s[1] == 0U && r_s[2] == 0U);\n"
+        "        assert(r_s[3] == 1U && r_s[4] == 1U);\n"
         "    }\n"
-        "    for (uint32_t i = 0; i < 300; ++i) {\n"
-        "        sp_s[3].push({3U, i * 10U, 14U, static_cast<uint16_t>(205 + (nxt() % 20)), 100U, static_cast<uint8_t>(54 + (nxt() % 4)), static_cast<uint8_t>(50 + (nxt() % 4)), 0U});\n"
-        "    }\n"
-        "    sp_s[3].compact();\n"
-        "    std::vector<double> em_below = {500000.0, 300000.0, 195100.0, 4900.0}; // 0.49% share\n"
-        "    std::vector<double> em_above = {500000.0, 300000.0, 194900.0, 5100.0}; // 0.51% share\n"
-        "    auto r_below = compute_coherent_lof_rejections(4, sp_s, em_below, tids_b, cal_b, 0.01);\n"
-        "    auto r_above = compute_coherent_lof_rejections(4, sp_s, em_above, tids_b, cal_b, 0.01);\n"
-        "    assert(r_below[3] == 1U && r_above[3] == 0U);\n"
         "    return 0;\n"
         "}\n"
     )
@@ -444,7 +459,7 @@ def test_td055_homopolymer_and_str_null_zero_calls_linear_runtime(tmp_path: Path
         "2301\t3301\tgenus\tGenR\n"
         "1301\t2301\tspecies\tRepeat trapA\n"
     )
-    idx = tmp_path / "td055.lit"
+    idx = tmp_path / "alpha_mono.lit"
     littoral.build_index(man, tax, idx, threads=2)
 
     for name, seq in (("homo_A_100kb", "A" * 100_000), ("str_GAA_100kb", "GAA" * 33_333)):
@@ -456,5 +471,5 @@ def test_td055_homopolymer_and_str_null_zero_calls_linear_runtime(tmp_path: Path
         t0 = time.monotonic()
         littoral.profile(idx, fq, out_dir, threads=2)
         dt = time.monotonic() - t0
-        assert dt < 10.0, f"TD-055 {name} took {dt:.2f}s (expected < 10s linear O(L))"
-        assert len(_read_called_species(out_dir)) == 0, f"TD-055 {name} made false species calls!"
+        assert dt < 10.0, f"edge-case {name} took {dt:.2f}s (expected < 10s linear O(L))"
+        assert len(_read_called_species(out_dir)) == 0, f"edge-case {name} made false species calls!"

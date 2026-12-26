@@ -63,7 +63,7 @@ def test_e4a_dyadic_stride_and_woodbury_lof_cpp_unit(tmp_path: Path):
         "    acc2.compact();\n"
         "    assert(acc1.stride_mask == acc2.stride_mask);\n"
         "    assert(acc1.recs == acc2.recs);\n"
-        "    assert(acc1.recs.size() <= LofSpeciesAcc::TARGET_CAP && acc1.recs.size() > 8000U);\n"
+        "    assert(acc1.recs.size() <= LofSpeciesAcc::TARGET_CAP && acc1.recs.size() > (LofSpeciesAcc::TARGET_CAP / 2U));\n"
         "\n"
         "    // 2. Co-infection survival (1e-4 native rare species MUST NOT be rejected) +\n"
         "    //    coherent 4-species foreign-library cluster detection + --alpha monotonicity\n"

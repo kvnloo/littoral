@@ -18,7 +18,7 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.10.0";
+static constexpr const char* VERSION_STR = "0.12.0";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };
@@ -106,7 +106,6 @@ static constexpr int PE_MIN_OVERLAP = -50;
 static constexpr int MIN_CHAIN_SEEDS = 2;
 static constexpr double MAX_DLL_KEEP = 12.0;
 static constexpr uint8_t MAX_QDLL = 48; // step 0.25
-static constexpr size_t MAX_FRAG_CANDS = 32;
 
 // Statistical calling parameters (dimensionless).
 static constexpr double ALPHA_FDR = 0.01;

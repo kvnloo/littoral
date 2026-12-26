@@ -54,7 +54,6 @@ inline constexpr int WORDS = WIN / 32 + 1;
 inline constexpr int MASK_WORDS = (WIN + 63) / 64;
 inline constexpr int MISMATCH = 5;                      // +1 match vs -(MISMATCH - 1) = -4 mismatch
 inline constexpr int MIN_SCORE = 32;                    // 4^-32 chance floor
-inline constexpr double ALPHA = 0.05;                   // per-gene extreme-value familywise error target
 inline constexpr double DEFAULT_MIN_IDENT = 0.90;       // NCBI AMRFinderPlus default identity floor
 inline constexpr double EULER = 0.5772156649015329;
 inline constexpr uint64_t LOW = 0x5555555555555555ULL;
@@ -930,10 +929,13 @@ public:
         raw_win.push_back({frag, off, v_off, static_cast<uint16_t>(w.n), w.flags});
     }
 
-    std::vector<Call> run(int threads, double mu_xtalk = 0.0, double alpha_fdr = 0.01) {
+    std::vector<Call> run(int threads, double mu_xtalk = 0.0, double alpha_fdr = 0.01,
+                          double alpha_rank = litd::ALPHA_RANK) {
         if (raw_win.empty() || cat.genes.empty()) return {};
         mu_xtalk_ = std::max(0.0, mu_xtalk);
         alpha_fdr_ = std::clamp(alpha_fdr, 1e-12, 0.5);
+        alpha_rank_ = (std::isfinite(alpha_rank) && alpha_rank > 0.0 && alpha_rank < 0.5)
+            ? alpha_rank : litd::ALPHA_RANK;
         dedup_windows();
         if (win.empty()) return {};
         place(std::max(1, threads));
@@ -1003,6 +1005,7 @@ private:
     const Catalogue& cat;
     double mu_xtalk_ = 0.0;
     double alpha_fdr_ = 0.01;
+    double alpha_rank_ = litd::ALPHA_RANK;
     std::vector<UWin> win;
     std::vector<uint64_t> pool;
     std::vector<uint64_t> vpool;
@@ -1277,11 +1280,12 @@ private:
         }
     };
     static Bar bar(const Counts& all, const Counts& n_err1, const Counts& n_odd,
-                   const std::vector<uint32_t>& depth, const std::vector<uint8_t>& t, bool allow_low_depth = false) {
+                   const std::vector<uint32_t>& depth, const std::vector<uint8_t>& t,
+                   double alpha_rank, bool allow_low_depth = false) {
         const double l3 = std::log(3.0 * static_cast<double>(std::max<size_t>(1U, all.size())));
         Bar r;
         r.scale = l3 + EULER;
-        r.need = l3 - std::log(ALPHA);
+        r.need = l3 - std::log(alpha_rank);
         r.depth = &depth;
         r.allow_low_depth = allow_low_depth;
         uint32_t m = 0;
@@ -1384,7 +1388,7 @@ private:
             const std::vector<uint32_t> depth = depth_of(all);
             std::vector<uint8_t> t(L);
             for (uint32_t j = 0; j < L; ++j) t[j] = cat.at(g, j);
-            const Bar real = bar(all, n_err1, n_odd, depth, t);
+            const Bar real = bar(all, n_err1, n_odd, depth, t, alpha_rank_);
             uint32_t bare = 0;
             double seen = 0.0;
             for (uint32_t j = 0; j < L; ++j) {
@@ -1420,7 +1424,7 @@ private:
                 const auto d = depth_of(all);
                 std::vector<uint8_t> t(L);
                 for (uint32_t j = 0; j < L; ++j) t[j] = cat.at(k.g, j);
-                const Bar rbar = bar(all, ne, no, d, t);
+                const Bar rbar = bar(all, ne, no, d, t, alpha_rank_);
                 bool any_open = false;
                 for (uint32_t j = 0; j < L && !any_open; ++j) {
                     for (size_t b = 0; b < 4U; ++b) any_open |= rbar.base_ok(j, op[j][b], static_cast<uint8_t>(b), t[j]);
@@ -1481,7 +1485,7 @@ private:
                 const std::vector<uint32_t> depth = depth_of(all);
                 std::vector<uint8_t> t(L);
                 for (uint32_t j = 0; j < L; ++j) t[j] = cat.at(g, j);
-                const Bar real = bar(all, n_err1, n_odd, depth, t, true);
+                const Bar real = bar(all, n_err1, n_odd, depth, t, alpha_rank_, true);
                 uint32_t bare = 0;
                 double seen = 0.0;
                 for (uint32_t j = 0; j < L; ++j) {
@@ -1523,8 +1527,8 @@ private:
         count(g, n_err1, [&](const Placed& p, int y) { return open[p.win].get(y) && err1[p.win].get(y); });
         count(g, n_odd, [&](const Placed& p, int y) { return open[p.win].get(y) && odd[p.win].get(y); });
         m.depth = depth_of(m.all);
-        const Bar real = bar(m.all, n_err1, n_odd, m.depth, m.t, allow_low_depth);
-        const double z2 = 2.0 * std::log(static_cast<double>(L) / ALPHA);
+        const Bar real = bar(m.all, n_err1, n_odd, m.depth, m.t, alpha_rank_, allow_low_depth);
+        const double z2 = 2.0 * std::log(static_cast<double>(L) / alpha_rank_);
         std::vector<uint8_t>& c = m.c;
         c = m.t;
         for (int round = 0; round < 16; ++round) {
@@ -1689,7 +1693,7 @@ private:
             else comps.push_back({a, b});
         }
 
-        const Bar real = bar(m.all, n_err1, n_odd, m.depth, m.t, allow_low_depth);
+        const Bar real = bar(m.all, n_err1, n_odd, m.depth, m.t, alpha_rank_, allow_low_depth);
         Call& r = m.r;
         r = Call{};
         r.gene = m.g;

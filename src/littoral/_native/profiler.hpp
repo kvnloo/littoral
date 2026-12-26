@@ -1892,14 +1892,21 @@ inline int profile_reads(const ProfileConfig& cfg) {
     const uint32_t ns = idx.hdr.n_species;
     const uint32_t na = idx.hdr.n_amr;
     rx::Catalogue rx_cat;
+    std::string amr_status = "no_amr_in_index";
+    std::string amr_warning;
     if (idx.hdr.has_amr && na > 0U) {
-        std::string rx_warn, rx_err;
+        std::string rx_err;
         if (!rx_cat.load_from_index(idx.amr_tail_ptr, idx.amr_tail_len, na, idx.amr,
-                                    idx.str_pool, static_cast<size_t>(idx.hdr.str_pool_bytes), rx_warn, rx_err)) {
+                                    idx.str_pool, static_cast<size_t>(idx.hdr.str_pool_bytes), amr_warning, rx_err)) {
             std::cerr << "error: " << rx_err << "\n";
             return lit::EXIT_INPUT_ERR;
         }
-        if (!rx_warn.empty()) std::cerr << "warning: " << rx_warn << "\n";
+        if (!amr_warning.empty()) {
+            std::cerr << "warning: " << amr_warning << "\n";
+            amr_status = "skipped_legacy_unmatched";
+        } else {
+            amr_status = "ok";
+        }
     }
     rx::Readout rx_readout(rx_cat);
     uint64_t rx_frag_base = 0ULL;
@@ -6622,7 +6629,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
     std::vector<AmrRow> amr_rows;
     uint32_t n_called_amr = 0;
     if (has_amr) {
-        std::vector<rx::Call> rx_calls = rx_readout.run(nworkers, mu_xtalk, alpha_fdr);
+        std::vector<rx::Call> rx_calls = rx_readout.run(nworkers, mu_xtalk, alpha_fdr, cfg.alpha_rank);
         std::unordered_map<uint32_t, size_t> row_by_a;
         for (auto& c : rx_calls) {
             const uint32_t a = rx_cat.genes[c.gene].orig_idx;
@@ -7066,6 +7073,21 @@ inline int profile_reads(const ProfileConfig& cfg) {
         "  \"n_called_genera\": " + std::to_string(n_called_genera) + ",\n"
         "  \"n_called_families\": " + std::to_string(n_called_families) + ",\n"
         "  \"n_called_amr\": " + std::to_string(n_called_amr) + ",\n"
+        "  \"amr_status\": \"" + amr_status + "\",\n"
+        "  \"amr_warning\": \"" + [&]() {
+            std::string esc;
+            esc.reserve(amr_warning.size());
+            for (unsigned char ch : amr_warning) {
+                if (ch == '"') esc += "\\\"";
+                else if (ch == '\\') esc += "\\\\";
+                else if (ch == '\n') esc += "\\n";
+                else if (ch == '\r') esc += "\\r";
+                else if (ch == '\t') esc += "\\t";
+                else if (ch < 0x20U) esc += ' ';
+                else esc.push_back(static_cast<char>(ch));
+            }
+            return esc;
+        }() + "\",\n"
         "  \"estimated_error_rate\": " + pdetail::fmt_f(eps_hat, 6, nan_cnt, inf_cnt) + ",\n"
         "  \"estimated_error_rate_se\": " + pdetail::fmt_f(eps_se, 6, nan_cnt, inf_cnt) + ",\n"
         "  \"estimated_error_rate_lo\": " + pdetail::fmt_f(eps_lo, 6, nan_cnt, inf_cnt) + ",\n"

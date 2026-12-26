@@ -4,6 +4,15 @@
 
 LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads in one unified C++20/Python core. It pairs canonical open-syncmer indexing and built-in human host depletion with collinear chaining, certified active-set/matrix-free EM, 1:1 decoy FDR, and dual ANI estimation.
 
+## What's new in 0.14.1 (vs. 0.14.0)
+
+- **Unified `--alpha-rank` control for AMR consensus readout (25 -> 24 open constants):** Removes the hardcoded `rx::ALPHA = 0.05` constant in `resist.hpp` and wires the declared CLI `--alpha-rank` level (default 0.05) explicitly across all five `Bar::bar(...)` extreme-value consensus gates and the Wilson `z2` divergence test. At the default `--alpha-rank 0.05`, all species, strain, taxonomy, and AMR outputs are 100% call- and byte-identical to 0.14.0.
+- **Explicit clinical safety metadata for legacy AMR indexes (`summary.json`):** Adds machine-readable `amr_status` (`ok`, `no_amr_in_index`, or `skipped_legacy_unmatched`) and JSON-escaped `amr_warning` to `summary.json`, ensuring downstream clinical pipelines can never confuse a skipped pre-0.14.0 custom-catalog AMR run with a negative resistance finding.
+- **Refreshed benchmark documentation:** Promotes current open, multi-platform mock, and independent 48-isolate AMR / KMA / short-gene truncation benchmarks to the top of the Benchmarks section.
+
+<details>
+<summary>Earlier release notes (0.14.0 vs. 0.13.0)</summary>
+
 ## What's new in 0.14.0 (vs. 0.13.0)
 
 - **Consensus-first nucleotide and protein AMR readout (`resist.hpp`):** Replaces the legacy k-mer seed-survival AMR pipeline (-800 net lines in `profiler.hpp`, retiring 4 open AMR constants and 7 flat legacy constants) with palindromic open-syncmer window recruitment (k = 15, s = 11, 256 bp windows with multi-window collinear linking for noisy long reads), canonical window deduplication (exact 1x vs. Nx PCR-duplication invariance and O(unique windows) high-copy plasmid scaling), Gumbel extreme-value consensus readout, continuous terminal truncation weighting, frame-0 protein translation, and official NCBI AMRFinderPlus 2024-07-22.1 family/allele naming (Public Domain, bundled in compressed binary form via fast `.incbin` assembly). Open-AMR CDC/FDA F1 jumps from 0.8718 to 0.9969 exact (+12.51 pp vs. 0.13.0, +13.56 pp ahead of KMA, 0 false negatives across all 4 isolates) and from 0.9084 to 0.9969 family (+8.85 pp vs. 0.13.0, +9.81 pp ahead of KMA). On an independent 48-isolate 12-species validation cohort, macro F1 reaches 0.9393 exact and 0.9536 family with 309/335 (92.24%) short-gene (<= 650 bp) recall, while CAMI II PacBio CLR long-read AMR recovery rises from 56 to 121 unique genes (116/121 confirmed by paired Illumina short reads) and 20k-read low-depth CDC/FDA isolates hold 0.4963 exact / 0.5181 family F1.
@@ -30,6 +39,8 @@ LITTORAL profiles paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads
 | 8,522-genome marine SR runtime (16t, mmap / stream) | 36.7 s / 41.4 s | 34.1 s / 41.4 s | 1.08x mmap; stream peak RSS 1.73 to 1.57 GiB |
 
 All 63 benchmark tasks pass with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls. All 5 null classes pass with 0 algorithmic false calls (0 species and 0 AMR false calls across random DNA, human HG001, amplicon, homopolymer, and reversed-read controls) and byte-identical shuffle, mate-swap, ONT reverse-complement, thread, and streaming-vs-mmap invariance.
+
+</details>
 
 <details>
 <summary>Earlier release notes (0.13.0 vs. 0.12.0)</summary>
@@ -237,9 +248,44 @@ print(summary["n_called_species"], summary["estimated_error_rate"], summary["err
 4. **Unified quality-free error rate:** Fast-path host OOA survival (`O(1/N)` sandwich variance) and microbial containment-vs-OOA gaps combine in log-survival space (Bonferroni `inv_norm_sf` host-vs-`theta_ub`, Cochran–Birge SE). Jensen-corrected Phred survival runs only when neither is identifiable (`quality_unverified`).
 5. **Dual ANI and supported-rank calling:** Combines exact 50/50 Strong–Markov OOA survival (projected onto `[ani_jack_lo, ani_jack_hi]` when jackknife disagrees) with fixed 4,096-hash 16-block DTP jackknife containment. A rank (0.95 species, 0.86 genus, 0.78 family) is called only when lower bound, point estimate, and upper bound all clear its cutoff, plus the DTP occupancy GLRT at species rank.
 
-See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 83-constant C3 perturbation audit and 0.5x/2x sweep.
+See `METHOD.md` for equations, `CLAIM.md` for contracts and edge regimes, and `C3_CONSTANT_AUDIT.md` for the full 87-constant C3 perturbation audit (24 open cliffs) and 0.5x/2x sweep.
 
 ## Benchmarks
+
+### Current Open Benchmarks & Multi-Platform Real Mocks (v0.14.1 vs. v0.13.0 & Incumbents)
+
+Evaluated on identical unmodified `.lit` indexes (`bb_clinical_2500` 2,506 genomes, `bb_refseq_8500` 8,522 genomes, and `bb_clinical_lso` 2,498 genomes) with 0 failed runs, 0 non-converged EM runs, 0 NaN/Inf values, and 0 low-ANI (< 0.90) calls (0.14.1 is 100% call- and TSV-identical to 0.14.0 at the default `--alpha-rank 0.05`).
+
+| Benchmark Suite | LITTORAL 0.14.1 | LITTORAL 0.13.0 | Best Incumbent | Notes |
+|---|---:|---:|---:|---|
+| Real multi-platform mocks (9 Zymo / D6331) | **0.9097** | 0.9097 | 0.8528 (Sylph) | +5.69 pp ahead of Sylph; 9/9 call-identical to 0.13.0 |
+| Open 2,506-genome suite (n = 16) | **0.6179** | 0.6189 | 0.5957 (Sylph) | +2.23 pp ahead of Sylph; +27.97 pp ahead of Kraken2 |
+| Open 8,522-genome suite (n = 12) | **0.7683** | 0.7683 | 0.7030 (Sylph) | +6.52 pp ahead of Sylph; mean L1 0.6646 |
+| Open AMR exact-allele F1 (4 CDC/FDA) | **0.9969** | 0.8718 | 0.8614 (KMA) | +12.51 pp vs. 0.13.0; +13.56 pp ahead of KMA (0 FN) |
+| Open AMR family F1 (4 CDC/FDA) | **0.9969** | 0.9084 | 0.8989 (KMA) | +8.85 pp vs. 0.13.0; +9.81 pp ahead of KMA (0 FN) |
+| CAMI II PacBio CLR long-read AMR (unique genes) | **121** | 56 | — | 116/121 (95.9%) confirmed in paired Illumina short reads |
+| Open LSO sister calls (8 isolates) | 2/8 (8) | **0/8 (6)** | — | Retiring c_tilt = 5.0 restored diverged conspecific recall |
+| Clinical spike-in recall (1M–10M, 10–25 pairs) | **16/16 (0 FP)** | 16/16 (0 FP) | — | 4/4 at every depth |
+| Same-library co-infection down to 5e-5 | **12/12** | 12/12 | — | 0 false rejections |
+| 5-class null & invariance suite | **0 FP / exact** | 0 FP / exact | — | Byte-exact shuffle, mate-swap, ONT RC, threads, `mmap == stream` |
+| 8,522-genome marine SR (16t, mmap / stream) | **34.1 s / 41.4 s** | 36.7 s / 41.4 s | — | Stream peak RSS 1.57 GiB (1.58 GiB under hard 2.0 GiB cap) |
+
+### Independent 48-Isolate 12-Species AMR Panel & Short-Gene / Truncation Performance
+
+Evaluated against NCBI AMRFinderPlus assembly ground truth across 48 clinical isolates spanning 12 bacterial species (same NCBI AMRFinderPlus 2024-07-22.1 catalog). On the 4-isolate CDC/FDA Open-AMR panel above, LITTORAL 0.13.0 scored 0.8718 exact / 0.9084 family (+1.42 / +1.48 pp over 0.12.0 via trace cross-talk gating); on the 48-isolate panel, 0.14.0/0.14.1's consensus-first readout (`resist.hpp`) is compared directly against KMA (both standard recipe and KMA mapped to identical official NCBI `fam.tab` names) and the legacy k-mer AMR baseline (0.12.0):
+
+| AMR Method (48 isolates, 12 species) | Exact Macro F1 | Family Macro F1 | Short-Gene Recall (<= 650 bp) | Notes |
+|---|---:|---:|---:|---|
+| **LITTORAL 0.14.0 / 0.14.1** (`resist.hpp`) | **0.9393** | **0.9536** | **309/335 (92.24%)** | 11.96 s mean wall (stream); 1x == 5x PCR-dup invariant |
+| KMA (same official NCBI `fam.tab` names) | 0.8647 | 0.9086 | 275/335 (82.09%) | +7.46 pp pure method gain for LITTORAL above naming |
+| KMA (standard locked recipe) | 0.7855 | 0.8372 | — | +15.38 pp exact / +11.64 pp family for LITTORAL |
+| LITTORAL 0.12.0 (legacy k-mer AMR) | 0.7883 | 0.8451 | 277/335 (82.69%) | +15.10 pp exact / +10.85 pp family for LITTORAL |
+
+- **Short-gene and structural truncation behavior:** Continuous terminal truncation weighting (`own >= missing + proven_absent_tail`, zero coverage step cliffs) cleanly rejects 5'- and 3'-flanked truncated pseudogenes (60% and 62.5% remaining ORF) and 40%-to-60% flanked truncations while preserving full-length genes carrying minor 2%–5% terminal cassette variation and lifting <= 650 bp short-gene recall by +9.55 pp over 0.12.0 and +10.15 pp over same-names KMA. Unflanked partial fragments lacking chimeric overhang remain a physical edge case governed by the 50% covered-length balance.
+- **Low-depth short reads (20k-read trimmed CDC/FDA, n = 4):** 0.4963 exact / 0.5181 family F1 (parity with legacy 0.13.0 at 1x–2.5x depth while emitting official family-level symbols whenever consensus depth is < 2x).
+
+<details>
+<summary>Historical open benchmark tables (v0.10.0 vs. v0.9.0 and v0.9.0 vs. v0.8.0)</summary>
 
 ### v0.10.0 vs. v0.9.0 Open Benchmarks & Multi-Platform Real Mocks
 
@@ -298,6 +344,8 @@ Single-run 16-thread evaluations on `bb_clinical_2500` (2,506 genomes, 15.3 GB) 
 
 - **Nulls in open eval:** Random 100k PE is 0/1, ITS2 amplicon is 0/1, mate-swap is byte-identical. Random PE150 on `core305` gives 0 species, 0 genera, 0 families, and 0 AMR at 1k–250k pairs.
 - **Chimeric 30-bp null (`core305`, 10k/100k/1M pairs):** Q40 first-40: 0/0/0 sp., 0/3/10 gen., 2/17/22 fam.; all-305: 0/0/0 sp., 0/0/5 gen., 0/0/33 fam. Q8 first-40: 0/0/0 sp., 0/10/21 gen., 2/19/22 fam.; all-305: 0/0/0 sp., 0/1/5 gen., 0/1/33 fam. (`all305` 1M reads 426,999 to 814).
+
+</details>
 
 ### Reads Needed for a Species Call (v0.9.0 Supported-Rank Rule)
 
@@ -411,7 +459,7 @@ Interleaved 3-repeat paired warm-cache builds on 16-core, 64 GiB RAM Linux conta
 
 ## Limitations
 
-- **Zero dataset-specific tuning, not zero constants:** 25 open sensitivity targets remain across 88 audited constants (`C3_CONSTANT_AUDIT.md`, 5 open cliffs genuinely retired in 0.14.0 [`C_TILT_MULT`, `AMR_XTALK_SHARE`, `AMR_MIN_COV_FRAC`, `AMR_MIN_ANI`, and the `+-1 K_MER` AMR projection clamp] plus 7 flat legacy AMR constants, with 4 open constants in `resist.hpp` tracked openly alongside `CHAIN_MAX_GAP`, `C14_HOST_FAST_LOGP`, `LOF_LOO_MIN_LBF`, `TARGET_CAP`, `TAU2_0`, `RENEWAL_THIN_FACTOR`, and `HOST_GUARD_MARGIN`).
+- **Zero dataset-specific tuning, not zero constants:** 24 open sensitivity targets remain across 87 audited constants (`C3_CONSTANT_AUDIT.md`; `rx::ALPHA` retired into CLI `--alpha-rank` in 0.14.1, following 5 open cliffs and 7 flat legacy AMR constants retired in 0.14.0, leaving 3 open constants in `resist.hpp` tracked openly alongside `CHAIN_MAX_GAP`, `C14_HOST_FAST_LOGP`, `LOF_LOO_MIN_LBF`, `TARGET_CAP`, `TAU2_0`, `RENEWAL_THIN_FACTOR`, and `HOST_GUARD_MARGIN`).
 - **Minority short-fragment outlier filtering:** Continuous anchor weighting evaluates all minority species (< 50% assigned reads and < 50% anchor weight) smoothly. Genuine minority species with 20%–30% shorter fragments than dominant anchors (e.g. degraded DNA or cell-free plasma) can be filtered and are always logged in `summary.json` (`lof_filtered_taxids`).
 - **Microbial cross-talk floor (5e-6 * N_mol):** Counts distinct coarse-binned (species, 8 bp start, 16 bp span) signatures, so single-species floors level off (~8 pairs at 200k, ~14 at 1M, ~20 at 4M, ~25 at 10M PE; 50 foreign pairs in 10M still called; 3 reads at N_mol = 40 clinical spikes).
 - **Format v3 & per-genome build RAM:** `FORMAT_VERSION = 3` uses a 64-bit adaptive prefix directory (up to 16.78M genomes, 47-bit overflow, 32-bit read `pos`; v2 indexes remain readable). `build` holds one genome's contigs in RAM at a time to canonicalize and sort (18.9 Mb genome: 122.4 to 125.2 MB).
@@ -427,7 +475,7 @@ Interleaved 3-repeat paired warm-cache builds on 16-core, 64 GiB RAM Linux conta
 - **Species / strain presence floors:** `MIN_LOG10_BF = 3.0`, `MIN_UNIQUE_READS = 3`, `MIN_OBS_BINS = 3` (and `>= 3` non-repeat bins), `MIN_UNIFORMITY_UNIQ = 0.40`, `MIN_UNIFORMITY_BEST = 0.25`, `PE_MAX_INSERT = 2500`, `LCA_GENUS_MAJORITY = 0.75`.
 - **Index sampling & posting caps:** Dense sampling (`FRAC_DENSE = 1.0`) for genomes `< 500 kb` (`SMALL_GENOME_BP = 500000`) vs. `FRAC_BASE = 0.5` otherwise; `MAX_OCC_PER_GENOME = 8`, `MAX_TOTAL_POSTINGS = 512`, `MAX_SPECIES_PER_KEY = 256`.
 - **Read pre-filters & host depletion:** Low-complexity filter drops reads with length `< 16`, `< 50%` valid bases, `< 10` trimers, single-base fraction `> 0.85`, or Simpson index `> 0.14`; host Bloom filter (up to 512 MiB) uses fast-path exact stopping-time OOA (`host_gate_m`) plus host LLR / binomial fallback gates.
-- **AMR consensus readout (`resist.hpp`):** Open-syncmer tiling (`K = 15`, `S = 11`, `WIN = 256`), `+1 / -4` alignment (`MISMATCH = 5`, `MIN_SCORE = 32`), Gumbel per-base significance (`ALPHA = 0.05`), continuous terminal truncation weighting (`own >= missing + proven_absent_tail`), and frame-0 protein translation using NCBI AMRFinderPlus `2024-07-22.1` per-family identity cutoffs (`DEFAULT_MIN_IDENT = 0.90` fallback).
+- **AMR consensus readout (`resist.hpp`):** Open-syncmer tiling (`K = 15`, `S = 11`, `WIN = 256`), `+1 / -4` alignment (`MISMATCH = 5`, `MIN_SCORE = 32`), Gumbel per-base significance (governed by CLI `--alpha-rank`, default 0.05), continuous terminal truncation weighting (`own >= missing + proven_absent_tail`), and frame-0 protein translation using NCBI AMRFinderPlus `2024-07-22.1` per-family identity cutoffs (`DEFAULT_MIN_IDENT = 0.90` fallback).
 - **Internal bounds & fallbacks:** Uncollapsed called species fall back to calling `best_g` if no strain clears BH-FDR; OOA trials cap at 4,096 per fragment; unverified-quality error defaults to 0.5% when neither host nor jackknife error is identifiable.
 
 </details>

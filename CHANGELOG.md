@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.14.1] - 2026-12-26
+
+### Fixed
+- **Wired `--alpha-rank` across all AMR consensus gates (`resist.hpp`, `profiler.hpp`):** Removed the hardcoded `rx::ALPHA = 0.05` constant (25 -> 24 open cliffs of 87 audited) and passed CLI `cfg.alpha_rank` explicitly into all five `Bar::bar(...)` call sites and the Wilson `z2` divergence gate (removing the default parameter on `Bar::bar`). Outputs at the default `--alpha-rank 0.05` are 100% call- and TSV-identical to 0.14.0.
+- **Clinical safety metadata for legacy AMR indexes (`summary.json`):** Added explicit `amr_status` (`ok`, `no_amr_in_index`, or `skipped_legacy_unmatched`) and JSON-escaped `amr_warning` fields to `summary.json` so clinical pipelines never misread a skipped pre-0.14.0 custom-catalog AMR run as negative.
+
+### Documentation
+- Refreshed `README.md` Section 1 Benchmarks with current 0.14.1 vs. 0.13.0 & incumbent tables, independent 48-isolate 12-species AMR / KMA comparison, and short-gene truncation summary.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added / Changed

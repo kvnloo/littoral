@@ -1,4 +1,8 @@
-# LITTORAL v0.14.0 — Adversarial Constant-Cliff Audit (`C3`)
+# LITTORAL v0.14.1 — Adversarial Constant-Cliff Audit (`C3`)
+
+In `0.14.1`, **1** additional open AMR constant (`rx::ALPHA = 0.05` in `resist.hpp`) is genuinely retired and unified directly with the declared CLI level `--alpha-rank` (`cfg.alpha_rank`, `DECLARED_CLI_LEVEL`) across all five `Bar::bar(...)` call sites and `z2` -> **24 open cliffs of 87 audited constants** (net `-1` vs. `0.14.0`'s `25`, net `-2` vs. `0.13.0`'s `26`, net `-4` vs. `0.12.0`'s `28`).
+
+### Historical `0.14.0` Summary
 
 In `0.14.0`, **5** open sensitivity constants (`C_TILT_MULT`, `AMR_XTALK_SHARE`, `AMR_MIN_COV_FRAC`, `AMR_MIN_ANI`, and the `+-1 K_MER` AMR mate-projection clamp) plus **7** flat legacy AMR constants (`AMR_MIN_DEPTH`, `AMR_MIN_READS`, `AMR_DEDUP_SLOTS`, `AMR_LRT_GRID`, `AMR_BRIDGE_MAX_MISS`, `AMR_BRIDGE_MIN_CHROM_INS`, `AMR_INS_SD_FLOOR`) are genuinely retired with the removal of `spatial_ooa_jensen_dlogp` and the legacy `k=23` AMR pipeline, while all **5** named constants in the new `resist.hpp` consensus-first AMR readout (`WIN`, `MISMATCH`, `MIN_SCORE`, `ALPHA`, `DEFAULT_MIN_IDENT`) are swept at `0.5x / 2.0x` (`0` null AMR false positives across all `11/11` variants; `1` `INFRA/TILE` + `4` tracked openly as `OPEN_CLIFF`) -> **25 open cliffs of 88 audited constants** (net `-1` vs. `0.13.0`'s `26`, net `-3` vs. `0.12.0`'s `28`). See the `v0.14.0` sweep table at the bottom of this file.
 
@@ -196,5 +200,5 @@ All 4 genuinely retired cliffs below were removed from `src/littoral/_native/`, 
 | `WIN` | `resist.hpp` | `256` | `0.9771 / 0.9771` (`4`) | `0.9969 / 0.9969` | `0.9969 / 0.9969` (`0`) | `0 / 0` | **INFRA/TILE** |
 | `MISMATCH` | `resist.hpp` | `5` | `0.9929 / 0.9929` (`1`) | `0.9969 / 0.9969` | `0.9759 / 0.9911` (`6`) | `0 / 0` | **OPEN_CLIFF** |
 | `MIN_SCORE` | `resist.hpp` | `32` | `0.7798 / 0.7798` (`32`) | `0.9969 / 0.9969` | `0.9805 / 0.9881` (`3`) | `0 / 0` | **OPEN_CLIFF** |
-| `ALPHA` | `resist.hpp` | `0.05` | `0.9969 / 0.9969` (`0`) | `0.9969 / 0.9969` | `0.9939 / 0.9969` (`1`) | `0 / 0` | **OPEN_CLIFF** |
+| `ALPHA` | `resist.hpp` | `0.05` -> CLI `--alpha-rank` | `0.9969 / 0.9969` (`0`) | `0.9969 / 0.9969` | `0.9939 / 0.9969` (`1`) | `0 / 0` | **RETIRED_0.14.1 (`DECLARED_CLI_LEVEL`)** |
 | `DEFAULT_MIN_IDENT` | `resist.hpp` | `0.90` | `0.9657 / 0.9657` (`6`) | `0.9969 / 0.9969` | `0.9840 / 0.9840` (`3`) | `0 / 0` | **OPEN_CLIFF** |

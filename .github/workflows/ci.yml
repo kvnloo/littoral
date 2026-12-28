@@ -50,6 +50,6 @@ jobs:
             if nm -D "$BIN" | grep -q zng_inflate; then exit 1; fi
           fi
           littoral --version
-          pytest -q tests/test_fifo_non_seekable_inputs.py tests/test_v060_polish.py
+          pytest -q tests/test_fifo_non_seekable_inputs.py tests/test_v100_format_v4.py
       - run: python3 -W error -m build --sdist
       - run: twine check --strict dist/*

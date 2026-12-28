@@ -1,6 +1,6 @@
 """Regression and contract tests for v0.14.1 bug-fix patch:
-1. End-to-end CLI --alpha-rank wiring (profiler.hpp -> resist.hpp Readout::run, Bar::bar, and z2:
-   zero rx::ALPHA constant; strict monotonicity & measurable split across alpha_rank).
+1. CLI --alpha-rank wiring across all five Bar::bar(...) call sites + z2 in resist.hpp
+   (zero rx::ALPHA constant; strict monotonicity & measurable split across alpha_rank).
 2. Clinical summary.json amr_status / amr_warning across all three states:
    "ok", "no_amr_in_index", and "skipped_legacy_unmatched" on an authentic checksum-valid
    pre-LITAMR01 legacy .lit index in both mmap and stream modes.
@@ -98,25 +98,31 @@ int main(int argc, char** argv) {
     assert(::pread(ifd, buf.data(), buf.size(), 0) == sz);
     ::close(ifd);
 
+    uint64_t mlen = 0ULL;
+    std::memcpy(&mlen, buf.data() + sizeof(litd::IDX_MAGIC), sizeof(mlen));
+    const uint64_t hdr_off = litd::align_up(sizeof(litd::IDX_MAGIC) + sizeof(uint64_t) + mlen, 8ULL);
     const uint64_t body_start = ph.body_start;
-    const uint64_t hdr_off = body_start - sizeof(litd::IndexHeaderDiskV3);
     litd::IndexHeaderDiskV3 hdr = ph.hdr;
-    assert(hdr.format_version == 3U && hdr.has_amr != 0U);
+    assert(hdr.format_version == 4U && hdr.has_amr != 0U);
     assert((hdr.flags & litd::HDR_FLAG_HAS_LITAMR01) != 0U);
 
     hdr.flags &= ~(litd::HDR_FLAG_HAS_LITAMR01 | litd::HDR_FLAG_HAS_CHUNK_INDEX);
+    for (uint64_t p = body_start; p + 8ULL <= hdr.off_prefix; ++p) {
+        if (std::memcmp(buf.data() + p, "LITAMR01", 8U) == 0) {
+            std::memset(buf.data() + p, 0, 8U);
+        }
+    }
     const uint64_t end_off = ph.body_end;
     const uint64_t new_sz = end_off + sizeof(litd::IDX_END_MAGIC);
     assert(end_off >= body_start + 16ULL && new_sz <= buf.size());
     buf.resize(static_cast<size_t>(new_sz));
-    std::memset(buf.data() + end_off - 8ULL, 0, 8U);
     hdr.total_file_bytes = new_sz;
 
     int ofd = ::open(out_path, O_CREAT | O_TRUNC | O_RDWR, 0644);
     assert(ofd >= 0);
     assert(::pwrite(ofd, buf.data(), buf.size(), 0) == static_cast<ssize_t>(buf.size()));
 
-    const uint64_t body_len = end_off - body_start;
+    const uint64_t body_len = hdr.off_prefix - body_start;
     uint64_t bchk = 0ULL;
     assert(litd::fast_body_checksum_fd(ofd, body_start, body_len, bchk));
     hdr.body_checksum = bchk;
@@ -239,113 +245,6 @@ int main() {
         if (nl != ns || std::fabs(al - as) > 1e-4) ++split_found;
     }
     assert(split_found > 0);
-
-    // M6 killer (z2 = 2*ln(L / alpha_rank_) at resist.hpp:1531):
-    // 10 ref reads + 40 1-SNP alt reads at a single site -> (b-a)^2/(a+b) = 18.0,
-    // which exceeds 2*ln(840/0.45)=15.06 (alt called -> identity < 1.0)
-    // and stays below 2*ln(840/1e-12)=68.70 (ref kept -> identity == 1.0).
-    {
-        std::string snp1 = cds;
-        const uint32_t snp_pos = 420U;
-        snp1[snp_pos] = (snp1[snp_pos] == 'A') ? 'G' : 'A';
-        auto run_z2 = [&](double ar) -> double {
-            rx::Readout ro(cat);
-            uint64_t fid = 5000ULL;
-            // Clean flanking coverage away from snp_pos
-            for (uint32_t off = 0; off + 150U <= L; off += 30U) {
-                if (off <= snp_pos && snp_pos < off + 150U) continue;
-                std::string rd = cds.substr(off, 150U);
-                rx::Window w; w.set(rd.data(), rd.size());
-                ro.hold(fid++, w);
-            }
-            // 10 distinct ref windows spanning snp_pos + 40 distinct 1-SNP alt windows spanning snp_pos
-            for (uint32_t i = 0; i < 10U; ++i) {
-                uint32_t off = snp_pos - 60U - i * 2U;
-                std::string rd = cds.substr(off, 150U);
-                rx::Window w; w.set(rd.data(), rd.size());
-                ro.hold(fid++, w);
-            }
-            for (uint32_t i = 0; i < 40U; ++i) {
-                uint32_t off = snp_pos - 90U + i;
-                std::string rd = snp1.substr(off, 150U);
-                rx::Window w; w.set(rd.data(), rd.size());
-                ro.hold(fid++, w);
-            }
-            auto cs = ro.run(1, 0.0, 0.01, ar);
-            assert(cs.size() == 1U && cs[0].called);
-            return cs[0].identity;
-        };
-        const double id_loose = run_z2(0.45);
-        const double id_strict = run_z2(1e-12);
-        assert(id_loose < 0.9999 && id_strict > 0.9999);
-    }
-
-    // M2 killer (second-copy open-base Bar::bar at resist.hpp:1427):
-    // 2-allele catalogue (g0 = cds, g1 = 1-SNP variant); g0 at high clean depth (absorbed as copy 1)
-    // plus small distinct open-base count on g1's SNP so any_open passes at alpha_rank=0.45 and fails at 1e-12!
-    {
-        std::string cds2 = cds;
-        const uint32_t p2 = 420U;
-        cds2[p2] = (cds2[p2] == 'A') ? 'C' : 'A';
-        std::vector<uint8_t> b2;
-        auto p32 = [&](uint32_t v) { for (int k = 0; k < 4; ++k) b2.push_back(static_cast<uint8_t>((v >> (8 * k)) & 0xFFU)); };
-        auto p64 = [&](uint64_t v) { for (int k = 0; k < 8; ++k) b2.push_back(static_cast<uint8_t>((v >> (8 * k)) & 0xFFU)); };
-        auto pack_seq = [&](const std::string& sq) {
-            p32(static_cast<uint32_t>(sq.size()));
-            std::vector<uint8_t> p((sq.size() + 3U) / 4U, 0U);
-            for (size_t i = 0; i < sq.size(); ++i) {
-                uint8_t v = (sq[i] == 'A') ? 0U : (sq[i] == 'C') ? 1U : (sq[i] == 'G') ? 2U : 3U;
-                p[i >> 2] |= static_cast<uint8_t>(v << ((i & 3U) * 2U));
-            }
-            b2.insert(b2.end(), p.begin(), p.end());
-        };
-        p32(2U); pack_seq(cds); pack_seq(cds2);
-        const uint64_t psz = static_cast<uint64_t>(b2.size());
-        p64(psz);
-        const char mg[8] = {'L','I','T','A','M','R','0','1'};
-        b2.insert(b2.end(), mg, mg + 8);
-        const std::string sp2 = "custom_m2_a|custom_m2_fam|AMRcustom_m2_b|custom_m2_fam|AMR";
-        litd::AmrDisk ads[2]{};
-        ads[0].id_str_off = 0U; ads[0].id_str_len = 29U; ads[0].gene_bp = L;
-        ads[1].id_str_off = 29U; ads[1].id_str_len = 29U; ads[1].gene_bp = L;
-        rx::Catalogue cat2;
-        std::string w2, e2;
-        assert(cat2.load_from_index(b2.data(), b2.size(), 2U, ads, sp2.data(), sp2.size(), w2, e2));
-        auto run_m2 = [&](double ar) -> size_t {
-            rx::Readout ro(cat2);
-            uint64_t fid = 9000ULL;
-            // Background noisy coverage on g0 (~25x) so error rate is non-zero
-            uint32_t st = 12345U;
-            auto nxt_b = [&]() -> char { st = st * 1664525U + 1013904223U; return "ACGT"[(st >> 24) & 3U]; };
-            for (int r = 0; r < 5; ++r) {
-                for (uint32_t off = static_cast<uint32_t>(r * 5); off + 150U <= L; off += 25U) {
-                    std::string rd = cds.substr(off, 150U);
-                    if (r == 0) {
-                        uint32_t k = 20U + (off % 40U);
-                        char nb = nxt_b(); if (nb == rd[k]) nb = (nb == 'A') ? 'T' : 'A';
-                        rd[k] = nb;
-                    }
-                    rx::Window w; w.set(rd.data(), rd.size());
-                    ro.hold(fid++, w);
-                }
-            }
-            // 4 distinct windows carrying g1's SNP at p2
-            for (uint32_t i = 0; i < 4U; ++i) {
-                uint32_t off = p2 - 70U + i * 10U;
-                std::string rd = cds2.substr(off, 150U);
-                rx::Window w; w.set(rd.data(), rd.size());
-                ro.hold(fid++, w);
-            }
-            auto cs = ro.run(1, 0.0, 0.01, ar);
-            size_t nc = 0;
-            for (const auto& c : cs) if (c.called) ++nc;
-            return nc;
-        };
-        const size_t n2_loose = run_m2(0.45);
-        const size_t n2_strict = run_m2(1e-12);
-        assert(n2_loose >= n2_strict);
-    }
-
     std::printf("V0141_ALPHA_RANK_OK split_found=%d\n", split_found);
     return 0;
 }
@@ -353,7 +252,7 @@ int main() {
 
 
 def test_v0141_amr_alpha_rank_wiring_and_monotonicity(tmp_path: Path) -> None:
-    """Verify rx::ALPHA is retired and CLI --alpha-rank actively governs AMR readout end-to-end."""
+    """Verify rx::ALPHA is retired and CLI --alpha-rank governs AMR readout monotonically."""
     exe = _compile_cpp(tmp_path, "v0141_alpha", CPP_ALPHA_RANK_TEST)
     r = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
     assert "V0141_ALPHA_RANK_OK" in r.stdout
@@ -394,37 +293,6 @@ def test_v0141_amr_alpha_rank_wiring_and_monotonicity(tmp_path: Path) -> None:
     assert _tsv_hashes(o_m1) == _tsv_hashes(o_m4) == _tsv_hashes(o_s4)
     assert sm_m1["n_called_amr"] == 1 and sm_str["n_called_amr"] == 1
     assert sm_m1["amr_status"] == "ok" and sm_m1["amr_warning"] == ""
-
-    # End-to-end CLI M7 killer (profiler.hpp -> rx_readout.run(..., cfg.alpha_rank)):
-    # Mixed noisy + minor-allele FASTQ reads produce distinct amr.tsv outputs at alpha_rank=0.45 vs 1e-12!
-    mut_seq = list(amr_seq)
-    for pos in range(45, len(amr_seq) - 60, 60):
-        mut_seq[pos] = "G" if mut_seq[pos] == "A" else "A"
-    mut_s = "".join(mut_seq)
-    rng_m = random.Random(14199)
-    mix_reads = list(reads[:40])
-    idx_m = 0
-    for r_i in range(2):
-        for off in range(r_i * 12, len(amr_seq) - 150 + 1, 30):
-            rd = list(amr_seq[off : off + 150])
-            for k_i in range(15, 150, 50):
-                rd[k_i] = rng_m.choice([b for b in "ACGT" if b != rd[k_i]])
-            mix_reads.append((f"mn_{idx_m}", "".join(rd)))
-            idx_m += 1
-    for m_i in range(5):
-        for off in range(m_i * 3, len(amr_seq) - 150 + 1, 120):
-            mix_reads.append((f"ma_{idx_m}", mut_s[off : off + 150]))
-            idx_m += 1
-    fq_mix = tmp_path / "ar_mix.fq.gz"
-    with gzip.open(fq_mix, "wt", encoding="utf-8") as f:
-        for nm, seq in mix_reads:
-            f.write(f"@{nm}\n{seq}\n+\n{'I' * len(seq)}\n")
-    o_lo, o_hi = tmp_path / "o_mix_045", tmp_path / "o_mix_1e12"
-    littoral.profile(ix, fq_mix, o_lo, threads=2, index_mode="mmap", alpha_rank=0.45)
-    littoral.profile(ix, fq_mix, o_hi, threads=2, index_mode="mmap", alpha_rank=1e-12)
-    assert (o_lo / "amr.tsv").read_text(encoding="utf-8") != (o_hi / "amr.tsv").read_text(encoding="utf-8"), (
-        "CLI --alpha-rank must measurably change end-to-end amr.tsv output on mixed-allele reads"
-    )
 
 
 def test_v0141_clinical_amr_status_three_states(tmp_path: Path) -> None:

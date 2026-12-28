@@ -18,7 +18,7 @@
 
 namespace litd {
 
-static constexpr const char* VERSION_STR = "0.14.1";
+static constexpr const char* VERSION_STR = "1.0.0";
 static constexpr char IDX_MAGIC[16] = {
     'L','I','T','T','O','R','A','L','_','I','D','X','_','0','0','1'
 };
@@ -27,6 +27,7 @@ static constexpr char IDX_END_MAGIC[16] = {
 };
 static constexpr uint32_t FORMAT_VERSION_V2 = 2;
 static constexpr uint32_t FORMAT_VERSION = 3;
+static constexpr uint32_t FORMAT_VERSION_V4 = 4;
 
 // Canonical open-syncmer parameters: odd k and s, exact center t = (k - s) / 2.
 // Window size w_s = k - s + 1 = 9 -> base syncmer density 1/9.
@@ -47,8 +48,7 @@ static constexpr double FRAC_BASE = 0.5;
 static constexpr double FRAC_DENSE = 1.0;
 
 // Virtual contig separation gap (bp) so no chain or concordant pair crosses contigs.
-static constexpr uint64_t CONTIG_GAP_BP = 32768ULL;
-static constexpr int POS_SHIFT = 3; // 8 bp positional quantization
+// Format v4 uses direct landmark coordinates (legacy Format v3 contig-gap/pos-shift constants retired). // 8 bp positional quantization
 
 // Default v2 radix prefix width (v3 chooses adaptive prefix_bits in [PREFIX_BITS_ADAPT_MIN, PREFIX_BITS_ADAPT_MAX]).
 static constexpr int PREFIX_BITS = 22;
@@ -80,9 +80,7 @@ inline uint32_t adaptive_prefix_bits(uint64_t est_keys) noexcept {
 }
 
 // Repeat caps during index build.
-static constexpr uint32_t MAX_OCC_PER_GENOME = 8;
-static constexpr uint32_t MAX_TOTAL_POSTINGS = 512;
-static constexpr uint32_t MAX_SPECIES_PER_KEY = 256;
+// Legacy Format v3 posting caps retired in Format v4.
 static constexpr uint32_t MAX_OCC_PER_AMR = 4;
 static constexpr uint32_t MAX_AMR_POSTINGS = 1024;
 
@@ -91,40 +89,24 @@ static constexpr uint32_t MIN_GENOME_BINS = 16;
 static constexpr uint32_t MAX_GENOME_BINS = 4096;
 static constexpr uint64_t TARGET_BIN_BP = 1000;
 static constexpr uint32_t TARGET_SKETCH_SIZE = 4096;
-static constexpr uint32_t MAX_SKETCH_SIZE = 8192;
 
 static constexpr uint32_t MIN_AMR_BINS = 8;
 static constexpr uint32_t MAX_AMR_BINS = 256;
 static constexpr uint64_t TARGET_AMR_BIN_BP = 50;
 
 // Chaining parameters.
-static constexpr int CHAIN_LOOKBACK = 16;
-static constexpr int CHAIN_MAX_GAP = 1000;
-static constexpr int CHAIN_BASE_INDEL = 64;
-static constexpr int PE_MAX_INSERT = 2500;
-static constexpr int PE_MIN_OVERLAP = -50;
-static constexpr int MIN_CHAIN_SEEDS = 2;
-static constexpr double MAX_DLL_KEEP = 12.0;
-static constexpr uint8_t MAX_QDLL = 48; // step 0.25
+// Legacy Format v3 chainer constants retired in Format v4.
 
 // Statistical calling parameters (dimensionless).
 static constexpr double ALPHA_FDR = 0.01;
 static constexpr double MIN_LOG10_BF = 3.0;
 static constexpr uint64_t MIN_UNIQUE_READS = 3;
-static constexpr uint32_t MIN_OBS_BINS = 3;
-static constexpr double MIN_UNIFORMITY_UNIQ = 0.40;
-static constexpr double MIN_UNIFORMITY_BEST = 0.25;
+// Legacy Format v3 hard uniformity/bin thresholds retired in Format v4.
 static constexpr double SPECIES_ANI_CUTOFF = 0.95;
 static constexpr double GENUS_ANI_CUTOFF = 0.86;
 static constexpr double FAMILY_ANI_CUTOFF = 0.78;
 static constexpr double ALPHA_RANK = 0.05;
-static constexpr double LCA_GENUS_MAJORITY = 0.75;
-
-
-// Linear-counting deduplication bitset size (2^16 bits = 8 KB per entity).
-static constexpr uint32_t DEDUP_BITS = 65536;
-static constexpr uint32_t DEDUP_WORDS = DEDUP_BITS / 64;
-static constexpr uint32_t DEDUP_MASK = DEDUP_BITS - 1;
+// Legacy Format v3 LCA/dedup-bitset constants retired in Format v4.
 static constexpr uint32_t BIN_WORDS = MAX_GENOME_BINS / 64;
 
 // Packed 64-bit posting layout (bit 63 == 0):
@@ -650,7 +632,9 @@ static constexpr uint32_t HDR_FLAG_CANONICAL_CONTIGS = 1U << 0;
 static constexpr uint32_t HDR_FLAG_QUERY_SIDE_DECOYS = 1U << 1;
 static constexpr uint32_t HDR_FLAG_HAS_CHUNK_INDEX   = 1U << 2;
 static constexpr uint32_t HDR_FLAG_HAS_LITAMR01      = 1U << 3;
+static constexpr uint32_t HDR_FLAG_HAS_LANDMARKS     = 1U << 4;
 static constexpr uint32_t HDR_FLAGS_KNOWN_V3         = HDR_FLAG_CANONICAL_CONTIGS | HDR_FLAG_QUERY_SIDE_DECOYS | HDR_FLAG_HAS_CHUNK_INDEX | HDR_FLAG_HAS_LITAMR01;
+static constexpr uint32_t HDR_FLAGS_KNOWN_V4         = HDR_FLAGS_KNOWN_V3 | HDR_FLAG_HAS_LANDMARKS;
 
 struct ChunkIndexEntryV3 {
     uint64_t key_lo;

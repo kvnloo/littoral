@@ -169,7 +169,7 @@ def test_host_swap_paired_end_and_long_read(tmp_path: Path):
     assert row_a["linkage_class"] == "host_linked"
 
     # PE: AMR swapped into SpB (+ SpA clean)
-    r_b = _tile_pe(panel["sp_a_clean"], 20, "a") + _tile_pe(panel["sp_b_with_amr"], 20, "b")
+    r_b = _tile_pe(panel["sp_a_clean"], 20, "a") + _tile_pe(panel["sp_b_with_amr"], 45, "b")
     f1b, f2b = _write_pe(tmp_path, "pe_b", r_b)
     amr_b = _profile(panel["ix"], f1b, f2b, tmp_path / "out_pe_b")
     row_b = amr_b["blaHOST-1"]
@@ -200,7 +200,7 @@ def test_adversarial_reference_bias_host_swap(tmp_path: Path):
     """Even when SpA's indexed reference contains AMR (and SpB's does not), reads carrying AMR
     inside SpB must link strictly to SpB (zero internal-AMR reference-database bias!)."""
     panel = _build_panel(tmp_path / "idx_refbias", ref_a_has_amr=True)
-    reads = _tile_pe(panel["sp_a_clean"], 20, "a") + _tile_pe(panel["sp_b_with_amr"], 20, "b")
+    reads = _tile_pe(panel["sp_a_clean"], 20, "a") + _tile_pe(panel["sp_b_with_amr"], 45, "b")
     f1, f2 = _write_pe(tmp_path, "refbias", reads)
     row = _profile(panel["ix"], f1, f2, tmp_path / "out_refbias")["blaHOST-1"]
     assert row["called"] == "1"

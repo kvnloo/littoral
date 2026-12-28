@@ -18,6 +18,7 @@
 
 #include "index_io.hpp"
 #include "io_util.hpp"
+#include "landmark_build.hpp"
 #include "profiler.hpp"
 #include "types.hpp"
 
@@ -112,7 +113,7 @@ int cmd_build(int argc, char** argv) {
         return lit::EXIT_INPUT_ERR;
     }
     apply_threads(cfg.threads);
-    return litd::build_index(cfg);
+    return litd::linked::build_index_v4(cfg);
 }
 
 int cmd_profile(int argc, char** argv) {
@@ -232,6 +233,9 @@ int main(int argc, char** argv) {
         return lit::EXIT_INPUT_ERR;
     } catch (const std::system_error& e) {
         std::fprintf(stderr, "error: system resource failure (%s)\n", e.what());
+        return lit::EXIT_INPUT_ERR;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
         return lit::EXIT_INPUT_ERR;
     }
 }
